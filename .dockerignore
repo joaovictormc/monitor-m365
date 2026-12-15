@@ -1,0 +1,14 @@
+.git
+.venv
+.env
+secrets/
+**/__pycache__
+.pytest_cache
+.coverage
+htmlcov
+tests
+*.pem
+*.pfx
+*.p12
+*.key
+*.db

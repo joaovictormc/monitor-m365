@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Usuários · {{ ctx.name }}{% endblock %}
+{% block content %}
+{% include "usage/_concealed.html" %}
+<section class="page-head">
+  <div>
+    <p class="eyebrow">{{ ctx.name }}</p>
+    <h1>Usuários</h1>
+  </div>
+</section>
+
+<form class="filters" hx-get="/usage/users" hx-target="#users-table" hx-trigger="change" hx-push-url="true">
+  <label>Setor
+    <select name="department">
+      <option value="">Todos</option>
+      {% for d in departments %}<option value="{{ d }}" {% if filters.department == d %}selected{% endif %}>{{ d }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Situação
+    <select name="status">
+      <option value="">Todas</option>
+      <option value="Ativo" {% if filters.status == 'Ativo' %}selected{% endif %}>Ativo</option>
+      <option value="Inativo" {% if filters.status == 'Inativo' %}selected{% endif %}>Inativo</option>
+    </select>
+  </label>
+  <input type="hidden" name="sort" value="{{ filters.sort }}">
+  <input type="hidden" name="order" value="{{ filters.order }}">
+  <noscript><button class="btn ghost" type="submit">Filtrar</button></noscript>
+  {% if not departments %}<span class="muted hint">Nenhum setor preenchido: exige a permissão User.Read.All e o campo Departamento dos usuários (ver README).</span>{% endif %}
+</form>
+
+<div id="users-table">
+  {% include "usage/_users_table.html" %}
+</div>
+{% endblock %}

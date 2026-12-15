@@ -1,0 +1,39 @@
+<section class="kpis kpis-compact" aria-label="Totais no período">
+  {% for a, label in action_labels.items() %}
+  <article class="kpi"><span class="kpi-label">{{ label }}</span><span class="kpi-value">{{ counts[a] }}</span></article>
+  {% endfor %}
+</section>
+<div class="table-tools">
+  <span class="muted">{{ total }} evento(s) de {{ filters.start.strftime('%d/%m/%Y') }} a {{ filters.end.strftime('%d/%m/%Y') }}{% if pages > 1 %} · página {{ page }} de {{ pages }}{% endif %}</span>
+  <a class="btn ghost" href="/audit.csv?{{ qs }}">Exportar CSV</a>
+</div>
+<div class="table-wrap">
+<table class="data">
+  <thead>
+    <tr><th>Data e hora</th><th>Ação</th><th>Usuário</th><th>Arquivo ou pasta</th><th>Biblioteca</th><th>Empresa</th><th>Ano</th><th>IP</th></tr>
+  </thead>
+  <tbody>
+  {% for e in rows %}
+    <tr>
+      <td class="date">{{ e.occurred_at | date_br }}</td>
+      <td><span class="pill act-{{ action_of.get(e.operation, 'outro') }}">{{ labels.get(e.operation, e.operation) }}</span></td>
+      <td class="mono">{{ e.user_upn or "—" }}</td>
+      <td><a href="/audit/events/{{ e.id }}" title="{{ e.object_id }}">{{ e.file_name or e.object_id }}</a>
+        {% set dest = destination(e) %}{% if dest %}<br><span class="muted small">para {{ dest }}</span>{% endif %}</td>
+      <td>{{ library_titles.get(e.library, e.library) if e.library else "—" }}</td>
+      <td>{{ e.company or "—" }}</td>
+      <td>{{ e.year or "—" }}</td>
+      <td class="mono small">{{ e.client_ip or "—" }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="8" class="empty">Nenhum evento para os filtros escolhidos.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% if pages > 1 %}
+<nav class="pager" aria-label="Páginas">
+  {% if page > 1 %}<a class="btn ghost" href="/audit?{{ prev_qs }}" hx-get="/audit?{{ prev_qs }}" hx-target="#events-table" hx-push-url="true">Anterior</a>{% endif %}
+  {% if page < pages %}<a class="btn ghost" href="/audit?{{ next_qs }}" hx-get="/audit?{{ next_qs }}" hx-target="#events-table" hx-push-url="true">Próxima</a>{% endif %}
+</nav>
+{% endif %}

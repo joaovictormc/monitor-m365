@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<section class="panel narrow">
+  <p class="eyebrow">{{ title }}</p>
+  <h1>{{ message }}</h1>
+  <p class="muted">Se você acredita que deveria ter acesso, fale com a LAB Tecnologia e Inovação.</p>
+  <p><a class="btn" href="/auth/login">Entrar com outra conta</a></p>
+</section>
+{% endblock %}

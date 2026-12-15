@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}{{ detail.group.display_name }} · {{ ctx.name }}{% endblock %}
+{% block content %}
+<section class="page-head">
+  <div>
+    <p class="eyebrow"><a href="/permissions">Permissões</a> · grupo de setor</p>
+    <h1>{{ detail.group.display_name }}</h1>
+    <p class="muted">{{ group_kinds.get(detail.group.group_kind, detail.group.group_kind) }} · {{ detail.members | length }} membro(s) direto(s) na última coleta.
+      {% if detail.group.missing %}<span class="tag warn">não encontrado no Entra na última coleta</span>{% endif %}</p>
+  </div>
+</section>
+
+<div class="split">
+{% include "permissions/_members.html" %}
+
+<div>
+<section class="panel">
+  <h2>Entradas e saídas</h2>
+  <p class="muted small">Vistas pela comparação entre coletas (a data é a da coleta que percebeu a mudança).</p>
+  <ul class="changes">
+  {% for m in detail.changes %}
+    {% if m.removed_at %}<li><span class="pill act-excluiu">saiu</span> {{ m.display_name or m.upn }} <span class="muted small">{{ m.removed_at | date_br }}</span></li>{% endif %}
+    {% if not m.baseline %}<li><span class="pill pill-on">entrou</span> {{ m.display_name or m.upn }} <span class="muted small">{{ m.first_seen_at | date_br }}</span></li>{% endif %}
+  {% else %}
+    <li class="muted">Nenhuma mudança desde a primeira coleta.</li>
+  {% endfor %}
+  </ul>
+</section>
+<section class="panel">
+  <h2>Bibliotecas</h2>
+  <p class="muted small">Acessos dados a este grupo direto na biblioteca, pelo log.</p>
+  <ul class="grants">
+  {% for lib, shown_as, permission, active in detail.libraries %}
+    <li class="{{ 'on' if active else 'off' }}"><strong>{{ lib }}</strong> <span class="muted small">como {{ shown_as }}</span>
+      {% if active %}<span class="pill pill-on">{{ permission or 'acesso' }}</span>{% else %}<span class="pill act-excluiu">removido</span>{% endif %}</li>
+  {% else %}
+    <li class="muted">Nenhum acesso a este grupo no período do log.</li>
+  {% endfor %}
+  </ul>
+</section>
+</div>
+</div>
+{% endblock %}

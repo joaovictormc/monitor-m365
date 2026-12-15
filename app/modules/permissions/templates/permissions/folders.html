@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Acesso a pastas · {{ ctx.name }}{% endblock %}
+{% block content %}
+<section class="page-head">
+  <div>
+    <p class="eyebrow">Permissões · alterações da LAB</p>
+    <h1>Acesso a pastas</h1>
+    <p class="muted">Lido agora do Microsoft 365 com a sua conta. Conceder e remover são feitos em seu nome, com
+      confirmação, e ficam registrados. Acessos herdados não mudam: conceder acrescenta, sem tirar o que a pasta já herda.</p>
+    <nav class="subnav" aria-label="Seções de permissões">
+      <a href="/permissions">Visão geral</a>
+      <a href="/permissions/history">Histórico</a>
+      <a href="/permissions/folders" aria-current="page">Acesso a pastas</a>
+    </nav>
+  </div>
+</section>
+{% include "permissions/_folder.html" %}
+{% endblock %}

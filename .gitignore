@@ -179,3 +179,16 @@ cython_debug/
 #  refer to https://docs.cursor.com/context/ignore-files
 .cursorignore
 .cursorindexingignore
+# --- monitor-m365 ---
+.env
+!.env.example
+# Certificados e chaves nunca entram no repositório
+*.pem
+*.pfx
+*.p12
+*.key
+*.crt
+*.cer
+secrets/
+scratch.db
+*.db

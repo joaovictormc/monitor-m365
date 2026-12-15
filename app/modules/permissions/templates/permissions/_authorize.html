@@ -1,0 +1,5 @@
+<form method="post" action="/auth/delegated" class="inline-form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="next" value="{{ auth_next }}">
+  <button type="submit" class="btn">Autorizar com minha conta</button>
+</form>

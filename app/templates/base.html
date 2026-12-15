@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="htmx-config" content='{"includeIndicatorStyles": false, "allowEval": false, "selfRequestsOnly": true}'>
+  <title>{% block title %}Monitor M365{% endblock %} · {{ tenant_name }}</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/htmx.min.js" defer></script>
+</head>
+<body hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}'>
+  <header class="topbar">
+    <a class="brand" href="/"><strong>LAB</strong><span>monitor m365 · {{ tenant_name }}</span></a>
+    {% if principal %}
+    <nav aria-label="Navegação principal">
+      <a href="/usage">Visão geral</a>
+      <a href="/usage/users">Usuários</a>
+      <a href="/audit">Arquivos</a>
+      <a href="/permissions">Permissões</a>
+      {% if principal.role == 'lab_staff' %}<a href="/admin">Configurações</a>{% endif %}
+    </nav>
+    <form method="post" action="/auth/logout" class="who">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      {{ principal.name }} · <button type="submit" class="linklike">Sair</button>
+    </form>
+    {% endif %}
+  </header>
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+  <footer class="footer">
+    Os relatórios de uso da Microsoft chegam com <strong>1 a 2 dias de atraso</strong>: a “data de referência”
+    é o último dia consolidado pela Microsoft, não o dia da coleta.
+  </footer>
+</body>
+</html>

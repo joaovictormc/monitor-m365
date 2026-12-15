@@ -1,2 +1,253 @@
-# monitor-m365
+# Monitor M365 — LAB Tecnologia e Inovação
 
+Dashboard hospedado pela LAB para monitorar e administrar o Microsoft 365 (Business Basic) dos clientes.
+**Cada cliente tem a sua própria instalação** (seu `.env`, banco e endereço), ligada a um app registrado no Entra do próprio cliente.
+
+| Módulo | Situação | O que faz |
+|---|---|---|
+| 1. Uso do plano | **pronto** | Última atividade por usuário e serviço (E-mail, OneDrive, SharePoint, Teams) e licenças |
+| 2. Auditoria de arquivos | **pronto** | Quem abriu, baixou, editou, enviou, excluiu, moveu, copiou ou criou arquivos e pastas no SharePoint (log de auditoria do Purview) |
+| 3. Gestão de permissões | **pronto** | Membros dos grupos de setor, acesso por biblioteca e exceções em pastas e arquivos (compartilhamentos, links, permissões próprias), a partir do log de auditoria. O técnico da LAB também pode conceder e remover acesso a pastas (tela *Acesso a pastas*) e incluir ou remover membros dos grupos de setor, com a própria conta |
+
+Stack: Python 3.12, FastAPI, msgraph-sdk, azure-identity, msal, Jinja2 + HTMX, PostgreSQL (SQLAlchemy 2 + Alembic), APScheduler, Docker Compose com Caddy (HTTPS).
+
+---
+
+## 1. Como funciona o acesso
+
+- **Uma instalação por cliente.** O app é de **locatário único**, registrado no ambiente (tenant) do próprio cliente. A LAB não precisa de ambiente Microsoft próprio.
+- **Leitura do Graph**: token de aplicativo na autoridade do cliente, autenticado por **certificado** (nunca client secret).
+- **Login no dashboard**: OpenID Connect (authorization code + PKCE, via msal) na autoridade do cliente. Só entram contas daquele ambiente (membros ou convidados), e o acesso depende da claim `groups`:
+  - **Técnico da LAB**: membro do grupo `LAB_STAFF_GROUP_ID` (ex.: *LAB-Suporte*) → painel + **Configurações**.
+  - **Gestor do cliente**: membro do grupo `MANAGER_GROUP_ID` (*Gestores-Dashboard*) → painel, só consulta.
+  - Conta de outro ambiente ou fora dos dois grupos → **403**.
+- **Alterações (módulo 3)**: só o técnico da LAB, com a **própria conta** (token delegado obtido num login extra da Microsoft, botão *Autorizar com minha conta*). O Microsoft 365 só deixa fazer o que aquela conta já pode fazer. O token fica só na memória do servidor (nunca no cookie), vale cerca de 1 hora e some no logout. Toda alteração pede confirmação e fica em `audit_log`.
+- O cliente vem do `.env` (`TENANT_ID`); o registro dele no banco é sincronizado na subida. Nenhuma rota aceita `tenant_id` vindo do navegador. Se o `TENANT_ID` for trocado, os dados do ambiente anterior ficam no banco, mas deixam de ser coletados e exibidos.
+
+---
+
+## 2. Registro do app (uma vez por cliente, no Entra do cliente)
+
+Faça com uma conta de administrador do cliente (Administrador global ou Administrador de aplicativos).
+Portal Entra (entra.microsoft.com) › **Identidade › Aplicativos › Registros de aplicativo › Novo registro**
+
+1. **Nome**: `LAB Monitor M365`.
+2. **Tipos de conta**: *Contas somente neste diretório organizacional (locatário único)*.
+3. **URI de redirecionamento** (plataforma **Web**): `https://<dominio-do-cliente>/auth/callback`.
+4. Anote o **ID do aplicativo (cliente)** → `CLIENT_ID` e o **ID do diretório (locatário)** → `TENANT_ID`.
+
+### 2.1 Permissões de API (mínimas)
+
+**Permissões de API › Adicionar › Microsoft Graph**:
+
+| Tipo | Permissão | Uso |
+|---|---|---|
+| Aplicativo | `Reports.Read.All` | Os 5 relatórios de uso (`/reports/get…UserDetail`) |
+| Aplicativo | `LicenseAssignment.Read.All` | `GET /subscribedSkus` (licenças compradas × atribuídas) |
+| Aplicativo | `User.Read.All` (opcional) | `GET /users?$select=…,department`: só para o **setor** de cada usuário |
+| Aplicativo | `AuditLogsQuery-SharePoint.Read.All` (módulos 2 e 3) | `POST /security/auditLog/queries` e leitura dos registros do SharePoint (arquivos, compartilhamento e permissões) |
+| Aplicativo | `GroupMember.Read.All` (módulo 3) | `GET /groups` e `GET /groups/{id}/members`: lista de grupos e membros dos grupos de setor |
+| Delegada | `openid`, `profile`, `offline_access` | Apenas o login OIDC (não dão acesso a dados) |
+| Delegada | `Files.ReadWrite.All` (módulo 3, alterações) | Navegar pelas pastas (`GET …/children`), ver os acessos atuais (`GET /drives/{id}/items/{id}/permissions`), conceder (`POST …/invite`) e remover um acesso (`DELETE …/permissions/{id}`) |
+| Delegada | `Sites.Read.All` (módulo 3, alterações) | Localizar o site e a biblioteca pelo endereço (`GET /sites/{host}:/{caminho}`, `GET /sites/{id}/drives`) |
+| Delegada | `GroupMember.ReadWrite.All` (módulo 3, alterações) | Incluir e remover membros dos grupos de setor (`POST /groups/{id}/members/$ref`, `DELETE /groups/{id}/members/{id}/$ref`) |
+
+Remova a delegada `User.Read` que o portal adiciona por padrão (não é usada). **Não adicione outras permissões além destas.** Depois clique em **Conceder consentimento de administrador para <cliente>** (exige Administrador global ou Administrador de função privilegiada).
+
+> **Setor (`department`):** nenhum relatório traz o setor, e `GET /users` exige no mínimo **`User.Read.All`** (aplicativo); `User.ReadBasic.All` não inclui `department` (conferido na documentação oficial). A permissão é opcional: sem ela a coleta funciona e o setor fica vazio. O setor vem do campo *Departamento* do usuário no Entra/Admin Center.
+
+> **Auditoria (`AuditLogsQuery-SharePoint.Read.All`):** é a permissão por serviço, mais restrita que `AuditLogsQuery.Read.All` (que lê o log de todos os serviços). Sem ela, a coleta de auditoria fica como *ignorada* e o técnico vê um aviso na tela Arquivos; o módulo 1 não é afetado.
+
+> **Grupos de setor (`GroupMember.Read.All`):** lê grupos e seus membros, sem acesso a arquivos nem a outros dados dos usuários. Consta como permissão aceita nas páginas `GET /groups` e `GET /groups/{id}/members` da documentação. Sem ela, a tela Permissões continua mostrando os eventos do log, e o técnico vê o aviso de coleta parcial.
+
+> **Por que não `Sites.FullControl.All`:** varrer as permissões atuais de cada biblioteca e item pelo Graph exige essa permissão, que daria controle total de todos os sites do cliente. O módulo 3 monta o quadro a partir do log de auditoria, sem permissão de arquivo de aplicativo.
+
+> **Permissões delegadas das alterações:** valem só para a conta de quem clica, e só quando ela age. O app nunca altera nada sozinho. Elas não substituem o direito da conta no Microsoft 365: para ver **todos** os acessos de um item e removê-los, a conta do técnico precisa ser **proprietária do site** (Controle Total); quem não é vê só os acessos que se aplicam a ela. Para alterar membros, precisa ser **proprietária do grupo** ou ter a função **Administrador de grupos** no Entra. O consentimento de administrador é necessário (`GroupMember.ReadWrite.All` exige). Não há redirect URI novo: o login extra usa o mesmo `/auth/callback`. Sem essas permissões, o painel funciona normalmente e só as alterações ficam indisponíveis.
+
+### 2.2 Certificado (nunca client secret)
+
+```bash
+# Certificado autoassinado de 2 anos (RSA 2048). Gere um por cliente.
+openssl req -x509 -newkey rsa:2048 -sha256 -days 730 -nodes \
+  -keyout monitor-m365.key -out monitor-m365.crt -subj "/CN=LAB Monitor M365 - Barboza"
+# Arquivo único (chave + certificado) que o app lê em desenvolvimento
+cat monitor-m365.key monitor-m365.crt > monitor-m365.pem
+```
+
+- No registro do app: **Certificados e segredos › Certificados › Carregar certificado** → envie **somente** `monitor-m365.crt` (parte pública).
+- **Desenvolvimento**: `CERT_SOURCE=file`, `CERT_PATH` apontando para o `.pem` **fora do repositório** (o `.gitignore` bloqueia `*.pem`, `*.pfx`, `*.key`). PFX também é aceito (`CERT_PASSWORD` se houver senha).
+- **Produção sem Azure**: o mesmo arquivo `.pem` no servidor, em `./secrets` (montado só leitura no container), com permissão restrita (`chmod 600`). É o caminho para quem não tem assinatura Azure.
+- **Produção com Azure (opcional)**: Azure Key Vault › **Certificados › Gerar/Importar** (ex.: nome `monitor-m365`). Configure `CERT_SOURCE=keyvault`, `KEYVAULT_URL`, `KEYVAULT_CERT_NAME`. O app lê a chave privada pelo *secret* homônimo do certificado, então a identidade do servidor precisa da função **Key Vault Secrets User** no cofre. A identidade é resolvida pelo `DefaultAzureCredential`: identidade gerenciada (VM no Azure/Azure Arc) ou, fora do Azure, variáveis `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` e `AZURE_CLIENT_CERTIFICATE_PATH` de uma identidade **separada**, usada só para ler o cofre.
+- Renove antes de vencer: carregue o novo `.crt` no registro, troque o arquivo/cofre, reinicie o app e só então remova o antigo.
+
+### 2.3 Claim de grupos (groups claim)
+
+**Configuração de token › Adicionar declaração de grupos** → marque **Grupos de segurança**; em *ID*, tipo **ID do Grupo**.
+
+- O ID token passa a trazer `groups` com os **Object IDs** dos grupos do usuário no ambiente do cliente.
+- Limite de 200 grupos por token (JWT). Acima disso a Microsoft omite a lista (*overage*) e o dashboard recusa o login com uma mensagem explicativa.
+- A opção "grupos atribuídos ao aplicativo" exige Entra ID P1 e **não** é usada aqui.
+
+### 2.4 Grupos e contas dos técnicos da LAB
+
+No ambiente do cliente, crie dois **grupos de segurança** e anote o Object ID de cada um:
+
+| Grupo | Variável | Quem entra |
+|---|---|---|
+| `Gestores-Dashboard` | `MANAGER_GROUP_ID` | Gestores do cliente |
+| `LAB-Suporte` | `LAB_STAFF_GROUP_ID` | Técnicos da LAB |
+
+Os técnicos da LAB precisam de uma identidade **no ambiente do cliente**. Duas opções:
+
+- **Conta do cliente** (ex.: `suporte.lab@cliente.onmicrosoft.com`). Entrar no dashboard não exige licença do Microsoft 365.
+- **Convidado (B2B)** com o e-mail da LAB: Entra › Usuários › **Convidar usuário externo**. Quem não tem conta Microsoft entra com **senha de uso único enviada por e-mail**. Confira se o provedor *Senha de uso único por e-mail* está habilitado em Entra › Identidades externas › Todos os provedores de identidade.
+
+Quem estiver nos dois grupos entra como técnico.
+
+---
+
+## 3. Variáveis do `.env`
+
+Copie `.env.example` para `.env` (o `.env` nunca vai para o repositório).
+
+| Variável | Obrigatória | Descrição |
+|---|---|---|
+| `TENANT_ID` | sim | Tenant ID do cliente |
+| `TENANT_NAME` | sim | Nome exibido no painel (ex.: `Barboza Contabilidade`) |
+| `CLIENT_ID` | sim | ID do app registrado no Entra do cliente |
+| `MANAGER_GROUP_ID` | sim | Object ID do grupo Gestores-Dashboard |
+| `LAB_STAFF_GROUP_ID` | sim | Object ID do grupo dos técnicos da LAB (no ambiente do cliente) |
+| `APP_BASE_URL` | sim | URL pública deste cliente, ex.: `https://barboza.monitor.labti.com.br` (gera o redirect URI) |
+| `APP_DOMAIN` | sim (compose) | Domínio usado pelo Caddy para o certificado HTTPS |
+| `DATABASE_URL` | sim | `postgresql+psycopg://usuario:senha@db:5432/monitor` |
+| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | sim (compose) | Credenciais do container do PostgreSQL |
+| `SESSION_SECRET` | sim | ≥ 32 caracteres aleatórios; assina o cookie de sessão |
+| `SESSION_MAX_AGE_SECONDS` | não | Padrão 28800 (8 h) |
+| `COOKIE_SECURE` | não | `true` em produção (HTTPS) |
+| `CERT_SOURCE` | sim | `file` ou `keyvault` |
+| `CERT_PATH`, `CERT_PASSWORD` | se `file` | Caminho do PEM/PFX (no compose: `/run/secrets/monitor-m365.pem`) |
+| `KEYVAULT_URL`, `KEYVAULT_CERT_NAME` | se `keyvault` | Cofre e nome do certificado |
+| `SCHEDULER_ENABLED` | não | Liga a coleta diária (padrão `true`) |
+| `COLLECTION_HOUR`, `COLLECTION_MINUTE`, `TIMEZONE` | não | Horário da coleta (padrão 03:00 America/Sao_Paulo) |
+| `AUDIT_FIRST_WINDOW_DAYS` | não | Dias que a primeira coleta de auditoria busca, de 1 a 180 (padrão 180, tudo o que o log guarda) |
+| `DEFAULT_INACTIVE_DAYS` | não | Limite inicial de inatividade (padrão 30); depois é ajustável em Configurações |
+
+---
+
+## 4. Roteiro para colocar um cliente no ar
+
+1. **No ambiente do cliente** (com conta de administrador):
+   - Registre o app, as permissões, o consentimento, o certificado e a claim de grupos (seção 2).
+   - Crie os grupos `Gestores-Dashboard` e `LAB-Suporte` e as contas ou convites dos técnicos (seção 2.4).
+   - Admin Center › **Configurações › Configurações da organização › Serviços › Relatórios** → **desmarque** *Ocultar nomes de usuários, grupos e sites em todos os relatórios*. Sem isso os relatórios trazem hashes no lugar dos e-mails e o painel mostra um aviso.
+2. **No servidor**: crie a instalação do cliente (seção 5.1) com o `.env` preenchido e o `.pem` em `secrets/`.
+3. **No dashboard** (técnico da LAB): **Configurações** → confira os IDs, ajuste os dias para "inativo" e os sites monitorados (ex.: `https://barbozacontabilidade.sharepoint.com/sites/Central`) e clique em **Testar conexão**. O teste pede um token na autoridade do cliente, confere se `Reports.Read.All` e `LicenseAssignment.Read.All` foram consentidas, lê `/subscribedSkus` e informa se o setor (`User.Read.All`), a auditoria (`AuditLogsQuery-SharePoint.Read.All`) e os grupos de setor (`GroupMember.Read.All`) estão ativos. Em **Grupos de setor › Escolher grupos**, marque os grupos do Entra que representam os setores (a lista vem do Entra na hora). No primeiro teste OK, a data do consentimento é registrada.
+4. Em **Visão geral**, **Arquivos** e **Permissões**, clique em **Coletar agora** para a primeira carga.
+   Para as alterações do módulo 3, dê à conta do técnico o papel de proprietário do site monitorado e dos grupos de setor (ou a função Administrador de grupos). Daí em diante as três coletas rodam todo dia de madrugada, uma depois da outra.
+5. **Auditoria no Purview**: o log de auditoria (Audit Standard) vem ligado por padrão. Para conferir, em purview.microsoft.com › **Auditoria**, uma pesquisa deve funcionar sem a faixa *Iniciar a gravação da atividade*. Se a faixa aparecer, clique nela e aguarde algumas horas.
+
+Toda alteração de configuração, teste de conexão, coleta manual e login fica em `audit_log`.
+
+---
+
+## 5. Como rodar
+
+### 5.1 Produção (servidor da LAB, Docker Compose)
+
+Pré-requisitos: Docker + Compose, DNS do domínio do cliente apontando para o servidor, portas 80/443 liberadas.
+
+```bash
+git clone <repo> monitor-m365-barboza && cd monitor-m365-barboza
+cp .env.example .env                 # preencha as variáveis
+mkdir -p secrets && chmod 700 secrets
+cp /caminho/seguro/monitor-m365.pem secrets/   # se CERT_SOURCE=file
+docker compose up -d --build
+docker compose logs -f app           # "Aplicando migrações..." e depois o uvicorn
+```
+
+- Sobem `db` (PostgreSQL 16), `app` (FastAPI, 1 worker — o agendador roda dentro do processo) e `caddy` (HTTPS automático via Let's Encrypt para `APP_DOMAIN`).
+- As migrações (`alembic upgrade head`) rodam na subida do container `app`.
+- Atualização: `git pull && docker compose up -d --build`.
+- **Mais de um cliente no mesmo servidor**: cada cliente fica numa pasta própria (seu `.env`, `secrets/` e banco). Como o compose de hoje sobe um Caddy por instalação e só um pode usar as portas 80/443, o segundo cliente no mesmo servidor vai exigir um Caddy compartilhado. Esse ajuste fica para quando houver o segundo cliente.
+
+### 5.2 Desenvolvimento e testes
+
+```bash
+python -m pip install uv
+python -m uv venv --python 3.12 .venv
+python -m uv pip install --python .venv -e ".[dev]"
+.venv/Scripts/python -m pytest --cov          # Windows (Linux/macOS: .venv/bin/python)
+```
+
+Os testes não chamam ambientes reais: o Graph é simulado em nível HTTP (inclusive o 302 para o CSV e o 429 com `Retry-After`) e o login usa um OIDC falso. O banco dos testes é criado pela própria migração Alembic (SQLite em arquivo temporário).
+
+---
+
+## 6. Detalhes do módulo 1
+
+- **Relatórios (v1.0, `period='D30'`)**: `getOffice365ActiveUserDetail`, `getEmailActivityUserDetail`, `getOneDriveActivityUserDetail`, `getSharePointActivityUserDetail`, `getTeamsUserActivityUserDetail`. A API responde `302` para um CSV pré-autenticado; o SDK segue o redirecionamento (e não envia o token ao host do download). Cada coleta é gravada com a **Report Refresh Date** — recoletar a mesma data atualiza, uma data nova cria histórico.
+- **Setor**: com `User.Read.All`, cada coleta lê `GET /users` (`$select` com `department`, páginas de 999) e atualiza o setor dos usuários dos relatórios, casando pelo e-mail (UPN). Se os nomes estiverem ocultos nos relatórios, o casamento não acontece. Erro nessa leitura não derruba a coleta; a situação fica em `job_runs.details.departments`.
+- **Licenças**: `GET /subscribedSkus` — compradas = `prepaidUnits.enabled`, atribuídas = `consumedUnits`. SKUs gratuitos com 10.000+ unidades (ex.: `FLOW_FREE`) aparecem na tabela, mas ficam fora do total.
+- **Inativo**: sem atividade em nenhum dos 4 serviços há mais de *N* dias (N em Configurações, padrão 30), contados a partir da data de referência do relatório.
+- **Robustez**: 429/503/504 com respeito a `Retry-After` (RetryHandler do SDK) + nova tentativa com backoff para falhas de rede/5xx; falhas ficam registradas em `job_runs`.
+- **Atrasos e janelas**: os relatórios chegam com 1–2 dias de atraso (aviso no rodapé). Pela documentação, o relatório de **e-mail cobre 28 dias**, os demais 30.
+- **Não usado**: `signInActivity` e logs de entrada do Entra (exigem Entra ID P1).
+
+## 7. Detalhes do módulo 2
+
+- **API (v1.0)**: `POST /security/auditLog/queries` com `recordTypeFilters = SharePointFileOperation` e `operationFilters` com as operações de `app/modules/audit/operations.py`: abrir (`FileAccessed`, `FileAccessedExtended`, `FilePreviewed`), baixar (`FileDownloaded`, `FileSyncDownloadedFull`), editar (`FileModified`, `FileModifiedExtended`), enviar (`FileUploaded`, `FileSyncUploadedFull`), excluir (arquivo e pasta: lixeira, exclusão, exclusão da lixeira e de versões), mover/renomear, copiar e criar pasta. Nomes conferidos na lista oficial de atividades auditadas; `FileVersionsAllDeleted` não está na página, mas aparece no log real. `FolderModified` fica de fora (gerado sozinho quando o conteúdo da pasta muda). A Microsoft processa a pesquisa em segundo plano: o app acompanha `GET /security/auditLog/queries/{id}` (espera de 20 s, crescendo até 2 min, por no máximo 45 min) e depois lê `GET …/{id}/records`, seguindo `@odata.nextLink`. 429 e falhas transitórias têm nova tentativa.
+- **Janela**: a primeira coleta pede `AUDIT_FIRST_WINDOW_DAYS` (padrão 180, tudo o que o log guarda; inclui, por exemplo, uma migração de servidor de arquivos feita nos últimos meses, que aparece como `FileUploaded`); as seguintes começam 1 dia antes do fim da última pesquisa concluída **com os mesmos sites e ações** (sobreposição para não perder eventos atrasados). Cada pesquisa guarda os sites e as ações usados: mudar os sites em Configurações ou incluir uma ação no código faz a próxima coleta buscar o período inicial de novo, mesmo que a mudança aconteça com uma coleta em andamento. Registros repetidos não duplicam (`record_id` único por cliente). Pesquisa que falha ou estoura o tempo é repetida na coleta seguinte.
+- **Sites**: só ficam os eventos dos **sites monitorados** em Configurações; sem site configurado, ficam todos. Qualquer endereço do site colado em Configurações (ex.: `…/sites/Nome/SitePages/Home.aspx`) é guardado como a raiz `…/sites/Nome`. O que ficou de fora é contado por site em `job_runs.details.outside_sites` e aparece como aviso para o técnico na tela Arquivos. Ao mudar a lista de sites, a próxima coleta busca de novo o período inicial (sem duplicar o que já foi gravado).
+- **Páginas ignoradas**: visitas a páginas do SharePoint (`.aspx`, como a tela da biblioteca `Forms/AllItems.aspx` e as páginas do site) e o ícone do site (`SiteAssets/__siteIcon__…`) também chegam como `FileAccessed`, mas não são arquivos de trabalho: não são gravadas e só são contadas em `job_runs.details.ignored_pages`. O detalhe da coleta também traz quantos registros chegaram por ação (`operations`).
+- **Pastas**: eventos de pasta usam o caminho da própria pasta. Do caminho completo (`ObjectId`) saem a **biblioteca** (o setor), identificada pelo endereço, que o SharePoint grava sem as letras acentuadas (ex.: `Societrio`). A tela mostra o nome atual da biblioteca (`Societário`), tirado dos eventos de permissão do módulo 3; sem esses eventos, fica o endereço, a **Empresa** e o **Ano**:
+  - dentro de uma pasta de empresas (`EMPRESAS`, `Empresas INATIVAS`…): a pasta seguinte é a empresa e o primeiro ano (4 dígitos) depois dela é o ano. Ex.: `EMPRESAS/ACME/ALVARÁS/2027` → ACME, 2027;
+  - sem pasta de empresas, `{Empresa}/{Ano}/…` na raiz da biblioteca (estrutura da migração do servidor de arquivos). Ex.: `V L MACIEL/2024/DPTO FISCAL` → V L MACIEL, 2024.
+- **Usuário**: envios feitos por ferramenta de migração vêm no formato interno do SharePoint (`i:0#.f|membership|fulano@org`) e são gravados só como o e-mail. Esses envios também não trazem IP.
+- **Recalcular eventos antigos**: depois de mudar essas regras, `python -m app.modules.audit.reparse` recalcula biblioteca, pasta, nome, Empresa, Ano e usuário de todos os eventos (e os campos dos eventos de permissão do módulo 3) a partir do caminho e do `auditData` guardados, sem chamar a Microsoft (no Docker: `docker compose exec app python -m app.modules.audit.reparse`).
+- **Tela Arquivos**: filtros por período (padrão 7 dias), ação (abriu, baixou, editou, enviou, excluiu, moveu/renomeou, copiou, criou pasta), com o destino de mover, renomear e copiar, usuário, biblioteca, Empresa, Ano e parte do nome; totais por ação; exportação CSV (até 50.000 linhas); histórico de cada arquivo.
+- **Limites da Microsoft**: o log guarda **180 dias** (Audit Standard). `FileAccessed` e `FileModified` não se repetem para o mesmo usuário e arquivo por **5 minutos**; o uso contínuo aparece como `…Extended` ("uso contínuo" na tela). Pela documentação, os eventos costumam levar de 60 a 90 minutos para entrar no log (às vezes mais).
+- **Tabelas**: `file_events` (um evento por linha, com o `auditData` original) e `audit_query_runs` (cada pesquisa pedida ao Graph, com janela e situação).
+
+## 8. Detalhes do módulo 3
+
+- **Grupos de setor**: escolhidos pelo técnico em Configurações a partir da lista viva do Entra (`GET /groups?$select=id,displayName,description,groupTypes,securityEnabled,mailEnabled,mail&$top=999`); só ids presentes nessa lista são aceitos, e a mudança fica em `audit_log`. A coleta lê os membros **diretos** de cada um (`GET /groups/{id}/members?$select=id,displayName,userPrincipalName,mail`, com paginação). O tipo de cada membro vem de `@odata.type` (pessoa, grupo, dispositivo); o app não usa a conversão de tipo na URL, que exigiria `ConsistencyLevel: eventual`. Cada coleta compara com a anterior: quem entrou ganha um período novo e quem saiu tem o período encerrado (`group_memberships`). A data é a da coleta que percebeu a mudança. Na primeira coleta de um grupo, os membros aparecem como "antes de <data>". Grupo apagado no Entra (404) fica marcado e o técnico vê um aviso. Desmarcar um grupo apaga o histórico de membros dele.
+- **Eventos de permissão**: mesma pesquisa do módulo 2, com `recordTypeFilters = SharePointSharingOperation, SharePoint` e as operações de `app/modules/permissions/operations.py`: acesso concedido ou removido (`SharingSet`, `SharingRevoked`), links (`SharingLinkCreated`, `SecureLink…`, `CompanyLink…`, `AnonymousLink…`), convites e pedidos de acesso, herança (`SharingInheritanceBroken`, `SharingInheritanceReset`), grupos do SharePoint (`AddedToGroup`, `RemovedFromGroup`, `Group…`) e configurações do site (níveis de permissão, administradores, política de compartilhamento). Os eventos de **uso** de link (`…Used`) ficam de fora. Nomes conferidos na lista oficial de atividades auditadas; `SharingLinkCreated` não está nela, mas aparece no log real. A janela é própria do módulo 3 (não se mistura com a do módulo 2) e segue as mesmas regras: primeira carga de `AUDIT_FIRST_WINDOW_DAYS` e só os sites monitorados.
+- **Bibliotecas**: cada biblioteca é identificada pelo **endereço** (primeiro trecho do caminho, ex.: `Contbil`), que não muda quando ela é renomeada. O nome exibido é o mais recente que aparece no `SourceRelativeUrl` dos eventos da própria biblioteca (ex.: `Contábil`). Na Barboza, a biblioteca de endereço `/Arquivo Digital` se chama "Departamento Pessoal", e a de `/Documentos Compartilhados` se chama "Documentos". Quando o nome difere do endereço (além dos acentos), a tela mostra os dois.
+- **Links**: cada link cria no SharePoint um grupo interno `SharingLinks.<item>.<tipo>.<link>`, que recebe a permissão. Esse grupo não vira uma exceção separada (o link já é a exceção) e aparece na tela como o tipo do link (ex.: "Link para a organização (edição)").
+- **Leitura dos registros**: do `auditData` saem o tipo do item (`ItemType`), o caminho (`SourceRelativeUrl`), quem recebeu ou perdeu o acesso (`TargetUserOrGroupName`/`Type`), a permissão (`<PermissionsGranted>` do `EventData`, com as entidades HTML convertidas, ou `Permission` nos links), o grupo do SharePoint (`<Group>`) e o id do link (`UniqueSharingId`).
+- **Tela Permissões**:
+  - *Grupos de setor*: membros, entradas e saídas dos últimos 90 dias e as bibliotecas em que o grupo recebeu acesso. O SharePoint mostra o grupo do Microsoft 365 "Projetos" como "Membros de Projetos"; o app reconhece essas formas.
+  - *Acesso por biblioteca*: se a biblioteca tem permissões próprias e o último estado de cada acesso dado ou removido nela.
+  - *Exceções em pastas e arquivos*: permissões próprias, acesso direto, links e convites. Cada uma fica "desfeita" quando o item volta a herdar, o acesso é removido, o link é apagado ou o convite é cancelado.
+  - *Histórico*: todos os eventos com filtro por período (padrão 90 dias), categoria e busca por item, pessoa ou grupo; exportação CSV; histórico de cada item.
+- **Alterações (só técnico da LAB, com a própria conta)**:
+  - *Autorização*: o botão **Autorizar com minha conta** abre um login extra da Microsoft pedindo as três permissões delegadas. A conta precisa ser a mesma que entrou no painel. O token fica só na memória do servidor, indexado por uma chave aleatória da sessão, e o refresh token não é guardado: ao expirar (cerca de 1 hora), o painel pede a autorização de novo. O app roda com **1 processo** (Dockerfile); com mais processos, o técnico teria de autorizar em cada um.
+  - *Acesso a pastas* (Permissões › Acesso a pastas): escolhe o site monitorado e a biblioteca, navega pelas subpastas e, na pasta, mostra quem tem acesso **agora**. Na mesma tela: **Conceder** (grupo de setor ou pessoa da coleta de uso, *Leitura* ou *Edição*) e **Remover**, com confirmação. A concessão usa `POST /drives/{id}/items/{id}/invite` com `sendInvitation=false` (sem e-mail), `requireSignIn=true` e **`retainInheritedPermissions=true`**: com `false` (o padrão do SDK) a Microsoft apagaria todos os acessos existentes da pasta no primeiro compartilhamento. Para grupos, o destinatário é o e-mail do grupo (a documentação não confirma o id de grupo); sem e-mail, o id do Entra. Pessoas vão pelo id do Entra. Só pastas abaixo da raiz: acessos da biblioteca inteira continuam no SharePoint. O navegador manda o índice do site, o id da biblioteca (conferido na lista do próprio site) e o caminho (sem `.`/`..`); pessoa e grupo são ids internos do cliente da sessão.
+  - *Remover acesso de pasta ou arquivo pelo histórico*: no histórico do item (o nome do item nas exceções é um link), **Ver acessos atuais e remover** lê os acessos **agora** do Microsoft 365 (localiza o site, a biblioteca pelo endereço e o item pelo caminho) e oferece **Remover** em cada um, com confirmação. O histórico do log mostra a remoção depois da próxima coleta (o log leva de 60 a 90 minutos).
+  - *Limites da API*: o SharePoint não informa pela API se um acesso é herdado (`inheritedFrom` não vem nas bibliotecas). Acessos herdados, como os grupos de Proprietários, Membros e Visitantes do site, não podem ser removidos, e a Microsoft devolve erro, que a tela mostra. **Voltar a herdar** as permissões da biblioteca não existe no Graph e continua sendo feito no SharePoint. Bibliotecas e sites inteiros não são alterados pelo painel.
+  - *Membros dos grupos de setor*: na tela do grupo, **Incluir pessoa** (lista dos usuários da coleta de uso que ainda não são membros) e **Remover** em cada membro. A tela muda na hora e a próxima coleta confirma com o Entra. Grupos de distribuição, de segurança com e-mail ou não encontrados no Entra não podem ser alterados pela API.
+  - *Registro*: `permissions.grant_access`, `permissions.remove_access`, `permissions.group_member_add`, `permissions.group_member_remove` e `auth.delegated` em `audit_log`, com quem fez, o item ou grupo e o acesso ou membro afetado.
+  - *Segurança*: o navegador manda só ids internos (evento, grupo, usuário, período de membro), sempre conferidos contra o cliente da sessão; formulários com CSRF; o gestor recebe 403 em todas as rotas de alteração.
+- **Limites**: o quadro mostra o que **mudou** nos últimos 180 dias. Permissões configuradas antes disso, ou herdadas do site, não aparecem no quadro (a tela de acessos atuais de um item mostra o estado real). Uma varredura do estado atual de todos os itens exigiria `Sites.FullControl.All`, que não é pedida.
+- **Tabelas**: `sector_groups`, `group_memberships` e `permission_events`. `audit_query_runs.kind` separa as pesquisas dos módulos 2 (`files`) e 3 (`permissions`).
+
+## 9. Estrutura
+
+```
+app/
+  core/            config, db, models (tenants, job_runs, audit_log), auth, tenancy, graph_client,
+                   certificates, scheduler, jobs (base das coletas), exports (CSV), security (CSRF), audit,
+                   templating, routes, delegated (token do técnico), delegated_graph (Graph em nome dele)
+  modules/
+    usage/         collector, reports (parse CSV), models, service, routes, templates
+    admin/         configurações do cliente e teste de conexão (service, routes, templates)
+    audit/         módulo 2: search (pesquisa no log, usada também pelo módulo 3), collector, paths
+                   (biblioteca/Empresa/Ano), models, service, routes, templates
+    permissions/   módulo 3: collector (membros e eventos), parsing (auditData), state (bibliotecas e exceções),
+                   sector_groups (escolha em Configurações), models, service, routes, actions, folders e
+                   manage (alterações do técnico), templates
+  templates/ static/
+alembic/           migrações
+tests/             testes com Graph e login simulados
+docker/ Dockerfile docker-compose.yml Caddyfile
+```

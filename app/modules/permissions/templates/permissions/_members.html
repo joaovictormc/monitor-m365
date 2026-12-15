@@ -1,0 +1,48 @@
+<section class="panel" id="members">
+  <h2>Membros</h2>
+  {% if result.message %}<p class="result result-ok" role="status">{{ result.message }}</p>{% endif %}
+  {% if result.error %}<p class="result result-fail" role="alert">{{ result.error }}</p>{% endif %}
+  {% if can_manage and not delegated_ready %}
+  <p class="alert">Para incluir ou remover membros, autorize com sua conta Microsoft. A alteração é feita em seu
+    nome: sua conta precisa ser proprietária do grupo ou administradora de grupos no Entra.</p>
+  {% include "permissions/_authorize.html" %}
+  {% endif %}
+  <div class="table-wrap">
+  <table class="data">
+    <thead><tr><th>Nome</th><th>E-mail</th><th>Desde</th>{% if delegated_ready %}<th></th>{% endif %}</tr></thead>
+    <tbody>
+    {% for m in detail.members %}
+      <tr><td>{{ m.display_name or "—" }}{% if m.member_type != 'user' %} <span class="tag">{{ member_types.get(m.member_type, m.member_type) }}</span>{% endif %}</td>
+        <td class="mono small">{{ m.upn or "—" }}</td>
+        <td class="date">{% if m.baseline %}<span class="muted small">antes de {{ m.first_seen_at | date_br }}</span>{% else %}{{ m.first_seen_at | date_br }}{% endif %}</td>
+        {% if delegated_ready %}<td>
+          <form method="post" action="/permissions/groups/{{ detail.group.id }}/members/{{ m.id }}/remove"
+                hx-post="/permissions/groups/{{ detail.group.id }}/members/{{ m.id }}/remove" hx-target="#members" hx-swap="outerHTML"
+                hx-confirm="Remover {{ m.display_name or m.upn }} do grupo {{ detail.group.display_name }}?">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button type="submit" class="btn danger small">Remover</button>
+          </form></td>{% endif %}</tr>
+    {% else %}
+      <tr><td colspan="{{ 4 if delegated_ready else 3 }}" class="empty">Nenhum membro coletado ainda.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% if delegated_ready %}
+  <form class="inline-form" method="post" action="/permissions/groups/{{ detail.group.id }}/members/add"
+        hx-post="/permissions/groups/{{ detail.group.id }}/members/add" hx-target="#members" hx-swap="outerHTML"
+        hx-confirm="Incluir a pessoa escolhida no grupo {{ detail.group.display_name }}?">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="add-user">Incluir pessoa</label>
+    <select id="add-user" name="user_id" required>
+      <option value="">Escolha…</option>
+      {% for u in candidates %}<option value="{{ u.id }}">{{ u.display_name or u.upn }} · {{ u.upn }}</option>{% endfor %}
+    </select>
+    <button type="submit" class="btn">Incluir</button>
+  </form>
+  <p class="muted small">A lista vem dos usuários da última coleta de uso. A mudança aparece aqui na hora; a próxima
+    coleta de permissões confirma com o Entra.</p>
+  {% elif principal.role == 'lab_staff' and not can_manage %}
+  <p class="muted small">Grupos de distribuição, de segurança com e-mail ou não encontrados no Entra não podem ser alterados pelo painel.</p>
+  {% endif %}
+</section>

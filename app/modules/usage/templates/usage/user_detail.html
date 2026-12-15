@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}{{ user.display_name or user.upn }}{% endblock %}
+{% block content %}
+{% include "usage/_concealed.html" %}
+<section class="page-head">
+  <div>
+    <p class="eyebrow"><a href="/usage/users">Usuários</a> / {{ ctx.name }}</p>
+    <h1>{{ user.display_name or user.upn }}</h1>
+    <p class="muted mono">{{ user.email or user.upn }}{% if user.department %} · {{ user.department }}{% endif %}</p>
+    {% if user.assigned_products %}<p class="muted">Produtos: {{ user.assigned_products }}</p>{% endif %}
+  </div>
+</section>
+
+<section class="panel">
+  <h2>Histórico das coletas</h2>
+  <p class="muted">Cada linha é uma data de referência dos relatórios (janela de 30 dias; e-mail cobre 28 dias).</p>
+  <div class="table-wrap">
+  <table class="data">
+    <thead>
+      <tr><th>Referência</th>
+        {% for s in services %}<th>{{ service_labels[s] }}</th>{% endfor %}
+      </tr>
+    </thead>
+    <tbody>
+    {% for entry in history %}
+      <tr>
+        <td class="date"><strong>{{ entry.report_date | date_br }}</strong></td>
+        {% for s in services %}
+          {% set snap = entry.services.get(s) %}
+          <td>
+            <span class="date">{{ snap.last_activity_date | date_br if snap else "—" }}</span>
+            {% if snap and snap.metrics %}
+            <ul class="metrics">
+              {% for k, v in snap.metrics.items() if v not in (None, "", 0) %}<li>{{ k }}: <strong>{{ v }}</strong></li>{% endfor %}
+            </ul>
+            {% endif %}
+          </td>
+        {% endfor %}
+      </tr>
+    {% else %}
+      <tr><td colspan="5" class="empty">Sem coletas para este usuário.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% endblock %}

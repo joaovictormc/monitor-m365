@@ -1,0 +1,43 @@
+<section class="panel" id="access">
+  {% if view.message %}<p class="result result-ok" role="status">{{ view.message }}</p>{% endif %}
+  {% if view.error %}<p class="result result-fail" role="alert">{{ view.error }}</p>{% endif %}
+  {% if view.need_auth %}
+  <p class="alert">Para ver e remover os acessos atuais, autorize com sua conta Microsoft (login extra, válido por
+    cerca de 1 hora).</p>
+  {% include "permissions/_authorize.html" %}
+  {% endif %}
+  {% if view.item %}
+  <h2>{{ view.permissions | length }} acesso(s) em
+    {% if view.item.web_url %}<a href="{{ view.item.web_url }}" rel="noopener noreferrer" target="_blank">{{ view.item.name }}</a>{% else %}{{ view.item.name }}{% endif %}</h2>
+  <div class="table-wrap">
+  <table class="data">
+    <thead><tr><th>Tipo</th><th>Para quem</th><th>Permissão</th><th></th></tr></thead>
+    <tbody>
+    {% for p in view.permissions %}
+      <tr>
+        <td>{{ kind_labels.get(p.kind, p.kind) }}{% if p.inherited %} <span class="tag">herdado</span>{% endif %}</td>
+        <td>{% if p.kind == 'link' %}{{ scope_labels.get(p.link_scope, p.link_scope or "—") }}
+              {% if p.link_type %}<span class="muted small">· {{ link_type_labels.get(p.link_type, p.link_type) }}</span>{% endif %}
+              {% if p.link_users %}<br><span class="muted small">{{ p.link_users | join(", ") }}</span>{% endif %}
+            {% else %}{{ p.target }}{% endif %}</td>
+        <td>{% for r in p.roles %}<span class="pill">{{ role_labels.get(r, r) }}</span> {% else %}—{% endfor %}</td>
+        <td>{% if p.permission_id and not p.inherited %}
+          <form method="post" action="/permissions/events/{{ event.id }}/access/remove"
+                hx-post="/permissions/events/{{ event.id }}/access/remove" hx-target="#access" hx-swap="outerHTML"
+                hx-confirm="Remover este acesso de {{ view.item.name }}? A ação é feita no Microsoft 365 e não tem desfazer pelo painel.">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="permission_id" value="{{ p.permission_id }}">
+            <button type="submit" class="btn danger small">Remover</button>
+          </form>{% endif %}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="4" class="empty">Nenhum acesso visível para a sua conta.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <p class="muted small">O SharePoint não informa pela API se um acesso é herdado da biblioteca. Acessos herdados
+    (como os grupos de Proprietários, Membros e Visitantes do site) não podem ser removidos aqui: a Microsoft devolve
+    erro. Voltar a herdar as permissões da biblioteca continua sendo feito no SharePoint.</p>
+  {% endif %}
+</section>
