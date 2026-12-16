@@ -58,6 +58,7 @@ def overview(request: Request, status: Literal["ativas", "todas"] = Query("ativa
     found = service.exceptions(db, ctx.tenant_id, only_active=status == "ativas", library=library)
     context = {**_common(db, ctx), "libraries": libraries, "exceptions": found, "status": status,
                "library": library, "groups": service.sector_groups(db, ctx.tenant_id),
+               "ai_enabled": request.app.state.advisor.configured,
                "library_names": sorted({lib.library for lib in libraries} | {x.library for x in found if x.library})}
     template = "permissions/_exceptions.html" if request.headers.get("HX-Request") else "permissions/overview.html"
     return render(request, template, context)

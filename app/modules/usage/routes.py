@@ -43,7 +43,8 @@ def overview(request: Request, ctx: TenantContext = Depends(get_tenant_context),
              db: Session = Depends(get_db)) -> Response:
     data = service.overview(db, ctx.tenant_id, ctx.inactive_days)
     env = environment.summary(db, ctx.tenant_id)
-    return render(request, "usage/overview.html", _base(ctx) | {"data": data, "env": env})
+    return render(request, "usage/overview.html", _base(ctx) | {
+        "data": data, "env": env, "ai_enabled": request.app.state.advisor.configured})
 
 
 @router.post("/usage/collect", dependencies=[Depends(verify_csrf)])

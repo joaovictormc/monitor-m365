@@ -6,7 +6,14 @@
     <tr>
       <td><span class="muted small">{{ item_types.get(x.item_type, x.item_type or '') }}</span>
         {% if x.event_id %}<a href="/permissions/events/{{ x.event_id }}">{{ x.item_name or x.item_path }}</a>{% else %}{{ x.item_name or x.item_path }}{% endif %}
-        <br><span class="mono small muted">{{ x.item_path }}</span></td>
+        <br><span class="mono small muted">{{ x.item_path }}</span>
+        {% if ai_enabled and x.active and x.event_id %}
+        <div class="ai-action"><button class="btn ghost small" type="button" hx-post="/ai/exceptions/{{ x.event_id }}"
+          hx-target="#aix-{{ x.event_id }}" hx-swap="innerHTML" hx-disabled-elt="this"
+          hx-indicator="#aix-wait-{{ x.event_id }}">Analisar com IA</button>
+          <span id="aix-wait-{{ x.event_id }}" class="ai-wait htmx-indicator">Analisando… pode levar até um minuto.</span></div>
+        <div id="aix-{{ x.event_id }}" class="ai-slot" aria-live="polite"></div>
+        {% endif %}</td>
       <td>{{ x.label }}</td>
       <td>{{ x.target or "—" }}</td>
       <td>{{ x.permission or "—" }}</td>

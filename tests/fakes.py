@@ -478,6 +478,11 @@ class FakeAiBackend:
         who = code.group(0) if code else "a conta"
         if self.data is not None:
             data = self.data
+        elif "items" in schema["properties"]:
+            codes = list(dict.fromkeys(re.findall(r"\[conta-\d+\]", user)))
+            data = {"overview": "Há contas sem uso.", "savings": f"Até {len(codes)} licenças podem ser liberadas.",
+                    "items": [{"account": c, "action": "verificar", "reason": f"Confirme com o gestor sobre {c}."}
+                              for c in codes]}
         elif "steps" in schema["properties"]:
             data = {"summary": f"Revise {who}.", "why_it_matters": "Risco de acesso indevido.",
                     "steps": [f"Abra o centro de administração e confira {who}.", "Confirme com o gestor."],

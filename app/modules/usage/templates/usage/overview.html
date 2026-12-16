@@ -98,6 +98,12 @@
 <section class="panel">
   <h2>Assinaturas</h2>
   <p class="muted">Posição de {{ data.licenses.snapshot_date | date_br }}. SKUs gratuitos com 10.000+ unidades não entram no total.</p>
+  {% if ai_enabled and (data.inactive or data.receive_only) %}
+  <div class="ai-action"><button class="btn ghost small" type="button" hx-post="/ai/licenses"
+    hx-target="#ai-licenses" hx-swap="innerHTML" hx-disabled-elt="this" hx-indicator="#ai-licenses-wait">Analisar licenças e contas sem atividade com IA</button>
+    <span id="ai-licenses-wait" class="ai-wait htmx-indicator">Analisando… pode levar até um minuto.</span></div>
+  <div id="ai-licenses" class="ai-slot" aria-live="polite"></div>
+  {% endif %}
   <div class="table-wrap">
   <table class="data">
     <thead><tr><th>SKU</th><th class="num">Compradas</th><th class="num">Atribuídas</th><th class="num">Suspensas</th><th>Status</th></tr></thead>

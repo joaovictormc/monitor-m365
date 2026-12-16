@@ -123,6 +123,11 @@ def sector_groups(db: Session, tenant_id: int) -> list[GroupSummary]:
     return summaries
 
 
+def sector_groups_of(db: Session, tenant_id: int) -> list[SectorGroup]:
+    return list(db.scalars(select(SectorGroup).where(SectorGroup.tenant_id == tenant_id)
+                           .order_by(SectorGroup.display_name)))
+
+
 def group_detail(db: Session, tenant_id: int, sector_group_id: int) -> GroupDetail | None:
     """None se o grupo não existe ou é de outro cliente (a rota responde 404 nos dois casos)."""
     group = db.scalar(select(SectorGroup).where(SectorGroup.id == sector_group_id,

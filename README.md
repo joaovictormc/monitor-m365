@@ -320,7 +320,7 @@ Todo texto vindo do Microsoft 365 é gravado como texto, nunca como fórmula, me
 | Atenção | 1 ou mais de 4 Administradores globais; permissão em caixa de outra pessoa nos últimos 7 dias; 200 ou mais itens excluídos por um usuário num dia; 10 ou mais falhas de login de uma conta num dia |
 | Informativo | Incidente em aberto num serviço da Microsoft; comunicado com ação exigida nos próximos 30 dias |
 
-## 11. IA nos alertas
+## 11. IA nos alertas, exceções e licenças
 
 A IA explica um alerta, diz por que ele importa e propõe os passos para resolver. **Só lê e sugere**: nada é
 alterado no Microsoft 365 nem no painel. Quem executa é o técnico, pelas telas que já existem.
@@ -328,6 +328,16 @@ alterado no Microsoft 365 nem no painel. Quem executa é o técnico, pelas telas
 - **Onde:** botão **Analisar com IA** em cada alerta da tela Saúde (inclui os de Segurança e Contas), para
   técnicos e gestores. O resultado fica guardado e é reaproveitado até o alerta mudar; **Analisar de novo**
   força outra análise. O **resumo semanal** por e-mail ganha um bloco "Parecer da IA" com as prioridades da semana.
+- **Exceções de permissão:** em **Permissões > Exceções em pastas e arquivos**, o botão **Analisar com IA** em cada
+  exceção ativa diz se parece normal ou precisa de revisão, o risco e como decidir ou remover. Vão só o tipo da
+  exceção, o tipo do item, a biblioteca (setor), quantos níveis de pasta, para quem, a permissão, a data e quem
+  criou; **nomes de pastas e de arquivos não vão**, e se o acesso é de um grupo de setor isso é informado.
+- **Licenças e contas sem atividade:** em **Uso do plano > Assinaturas**, o botão **Analisar licenças e contas sem
+  atividade com IA** sugere, por conta, liberar a licença, verificar com o gestor ou manter, e diz quantas licenças
+  poderiam sobrar. Vão só as contas sem atividade (as mais paradas primeiro, até 60), com situação, dias sem
+  atividade, e-mails recebidos e setor, mais os totais de licenças. "Só recebe" nunca vira "liberar" direto, porque
+  costuma ser caixa de setor. O painel não sabe quais contas têm licença atribuída, então a sugestão é sempre
+  condicional e precisa de confirmação do gestor.
 - **Chave:** a do próprio cliente (`ANTHROPIC_API_KEY` ou `ANTHROPIC_API_KEY_FILE`), criada no Console da Anthropic.
   Cada instalação usa a sua, então o gasto de cada cliente fica separado.
 - **Dados enviados:** só o alerta (gravidade, área, título, detalhe e data). Antes do envio, **e-mails, links,
@@ -339,7 +349,7 @@ alterado no Microsoft 365 nem no painel. Quem executa é o técnico, pelas telas
   Microsoft 365 Business Basic e no Entra gratuito (nada de Entra P1, Defender ou Acesso Condicional).
 - **Custo e limites:** em geral uns centavos de dólar por análise. `AI_DAILY_LIMIT` (padrão 30 por dia) trava o gasto
   se alguém clicar sem parar; análise já guardada não conta de novo. Cada análise fica no `audit_log`
-  (`ai.analyze_alert`) com quem pediu, o modelo e os tokens, sem o conteúdo.
+  (`ai.analyze_alert`, `ai.analyze_exception`, `ai.review_licenses`) com quem pediu, o modelo e os tokens, sem o conteúdo.
 - **Falhas:** erro da IA aparece na tela com mensagem curta e não afeta o resto. No resumo semanal, se a IA falhar o
   e-mail sai normalmente, sem o parecer. Se o modelo recusar por política, a API tenta o modelo substituto no mesmo
   pedido; se ele também recusar, a tela avisa.

@@ -325,6 +325,7 @@ meter.usage:-moz-meter-sub-sub-optimum::-moz-meter-bar { background: var(--red);
 .ai-wait { font-size: 0.82rem; color: var(--muted); opacity: 0; transition: opacity var(--duration); }
 .ai-wait.htmx-request { opacity: 1; }
 .ai-slot:empty { display: none; }
+.ai-slot:not(:empty) { margin-bottom: var(--space-3); }
 .ai-box { margin-top: var(--space-2); padding: var(--space-3); background: var(--ground); border-left: 3px solid var(--red);
   border-radius: 0 var(--radius-s) var(--radius-s) 0; max-width: 72ch; }
 .ai-box p { margin: 0 0 var(--space-2); }

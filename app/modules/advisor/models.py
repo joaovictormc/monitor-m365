@@ -12,6 +12,8 @@ from app.core.db import Base, utcnow
 
 KIND_ALERT = "alert"
 KIND_DIGEST = "digest"
+KIND_EXCEPTION = "exception"
+KIND_LICENSES = "licenses"
 
 
 class AiAnalysis(Base):
@@ -21,9 +23,9 @@ class AiAnalysis(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
-    kind: Mapped[str] = mapped_column(String(20), nullable=False)  # alert | digest
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)  # alert | digest | exception | licenses
     alert_id: Mapped[int | None] = mapped_column(ForeignKey("health_alerts.id", ondelete="SET NULL"), nullable=True)
-    # Muda quando o alerta muda (gravidade, título ou detalhe): análise antiga deixa de valer
+    # Muda quando o que foi analisado muda (alerta, exceção ou dados de licença): análise antiga deixa de valer
     fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
     content: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
     model: Mapped[str] = mapped_column(String(100), nullable=False)

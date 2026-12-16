@@ -30,6 +30,9 @@ MAX_TITLE_CHARS = 300
 MAX_DETAIL_CHARS = 2000
 MAX_DIGEST_ALERTS = 40
 MAX_STEPS = 8
+MAX_LICENSE_ITEMS = 60
+LICENSE_MAX_TOKENS = 8000
+LICENSE_ACTIONS = ("liberar_licenca", "verificar", "manter")
 
 SYSTEM_PROMPT = """Você é um analista de segurança de TI da LAB Tecnologia e Inovação, consultoria que atende \
 pequenas empresas no Microsoft 365. Explique alertas de um painel de monitoramento para o técnico ou para o \
@@ -74,10 +77,46 @@ DIGEST_SCHEMA: dict[str, Any] = {
     "additionalProperties": False,
 }
 
+LICENSE_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "overview": {"type": "string"},
+        "items": {"type": "array", "items": {
+            "type": "object",
+            "properties": {"account": {"type": "string"}, "action": {"type": "string", "enum": list(LICENSE_ACTIONS)},
+                           "reason": {"type": "string"}},
+            "required": ["account", "action", "reason"],
+            "additionalProperties": False,
+        }},
+        "savings": {"type": "string"},
+    },
+    "required": ["overview", "items", "savings"],
+    "additionalProperties": False,
+}
+
 ALERT_TASK = (
     "Explique o alerta acima. Em summary, diga em uma ou duas frases o que ele significa. Em why_it_matters, o "
     "risco concreto para a empresa. Em steps, os passos para resolver, em ordem. Em caution, o que não fazer ou "
     "como desfazer (vazio se não houver)."
+)
+EXCEPTION_TASK = (
+    "Avalie a exceção de permissão acima, que dá acesso a uma pasta ou arquivo fora do acesso normal da biblioteca. "
+    "Em summary, diga se parece normal ou se precisa de revisão e por quê. Em why_it_matters, o risco concreto: "
+    "quem passa a ver ou editar o quê. Em steps, como decidir (o que perguntar ao gestor, o que conferir) e, se for "
+    "remover, como: no SharePoint, Gerenciar acesso do item; a equipe da LAB também remove em Permissões > Acesso a "
+    "pastas. Em caution, o que pode deixar de funcionar ao remover o acesso (vazio se nada)."
+)
+LICENSE_TASK = (
+    "Revise as contas sem atividade e diga o que fazer com cada uma. Em overview, duas ou três frases sobre a "
+    "situação das licenças. Em items, uma entrada para cada conta listada, com account (o código exatamente como "
+    "está, por exemplo [conta-3]), action (liberar_licenca, verificar ou manter) e reason (uma frase). Regras: "
+    "'Inativo' = não teve atividade nem recebeu e-mail. 'Só recebe' = recebe e-mails sem leitura nem envio "
+    "registrados: costuma ser caixa de setor ou uso que ainda não apareceu no relatório (atraso de 1 a 2 dias), "
+    "então use verificar, nunca liberar_licenca direto. No Business Basic, uma caixa compartilhada que ninguém usa "
+    "para entrar não precisa de licença (até 50 GB), então pode ser convertida. Só use liberar_licenca para conta "
+    "sem atividade e sem e-mails recebidos há bem mais que o limite, e lembre que antes é preciso confirmar com o "
+    "gestor. O painel não sabe quais contas estão com licença atribuída: fale em 'se tiver licença'. Em savings, "
+    "uma frase sobre quantas licenças poderiam ser liberadas no máximo; não invente valores em reais."
 )
 DIGEST_TASK = (
     "Escreva o parecer da semana. Em overview, duas ou três frases sobre a situação geral. Em priorities, no "
@@ -106,6 +145,40 @@ class AiResult:
     output_tokens: int
 
 
+@dataclass(frozen=True)
+class ExceptionInput:
+    kind_label: str
+    item_type_label: str
+    library: str
+    depth: int
+    target: str
+    permission: str
+    since: str
+    by: str
+    active: bool
+    target_is_sector_group: bool
+
+
+@dataclass(frozen=True)
+class PersonLine:
+    email: str
+    department: str
+    status: str
+    idle_days: int | None  # None = sem nenhuma atividade no relatório
+    received: int
+
+
+@dataclass(frozen=True)
+class LicenseInput:
+    report_date: str
+    total_users: int
+    active_users: int
+    inactive_days: int
+    skus: tuple[tuple[str, int, int], ...]  # nome, compradas, atribuídas
+    people: tuple[PersonLine, ...]
+    omitted: int = 0
+
+
 class AiBackend(Protocol):
     async def complete(self, *, system: str, user: str, schema: dict[str, Any], max_tokens: int) -> AiResult: ...
 
@@ -131,6 +204,30 @@ class Advice:
 class Overview:
     overview: str
     priorities: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class LicenseItem:
+    account: str
+    action: str
+    reason: str
+
+
+@dataclass(frozen=True)
+class LicenseReview:
+    overview: str
+    items: tuple[LicenseItem, ...]
+    savings: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"overview": self.overview, "savings": self.savings,
+                "items": [{"account": i.account, "action": i.action, "reason": i.reason} for i in self.items]}
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> LicenseReview:
+        items = tuple(LicenseItem(str(i.get("account", "")), str(i.get("action", "verificar")),
+                                  str(i.get("reason", ""))) for i in data.get("items", []))
+        return cls(str(data.get("overview", "")), items, str(data.get("savings", "")))
 
 
 class AnthropicBackend:
@@ -211,6 +308,31 @@ def _alert_block(alert: AlertInput, mask: Pseudonymizer) -> str:
             f"Detalhe: {mask.mask(_clip(alert.detail, MAX_DETAIL_CHARS))}\nAberto desde: {alert.since}")
 
 
+def _exception_block(item: ExceptionInput, mask: Pseudonymizer) -> str:
+    # Nomes de pastas e de arquivos não vão: só o tipo, a biblioteca (setor) e a profundidade
+    target = mask.mask(_clip(item.target, MAX_TITLE_CHARS)) or "não informado"
+    if item.target_is_sector_group:
+        target += " (grupo de setor)"
+    return (f"Tipo da exceção: {mask.mask(_clip(item.kind_label, MAX_TITLE_CHARS))}\n"
+            f"Item: {item.item_type_label} na biblioteca \"{item.library}\", {item.depth} nível(is) dentro dela\n"
+            f"Para quem: {target}\nPermissão: {item.permission or 'não informada'}\n"
+            f"Criada em {item.since} por {mask.mask(_clip(item.by, MAX_TITLE_CHARS)) or 'não informado'}\n"
+            f"Situação: {'ativa' if item.active else 'desfeita'}")
+
+
+def _license_block(data: LicenseInput, mask: Pseudonymizer) -> str:
+    skus = "\n".join(f"- {name}: {bought} compradas, {used} atribuídas" for name, bought, used in data.skus)
+    people = "\n".join(
+        f"- {mask.mask(p.email)} | {p.status} | "
+        f"{'sem nenhuma atividade no período' if p.idle_days is None else f'{p.idle_days} dias sem atividade'} | "
+        f"{p.received} e-mails recebidos | setor: {p.department or 'não informado'}" for p in data.people)
+    more = f"\n(Mais {data.omitted} contas sem atividade não foram listadas.)" if data.omitted else ""
+    return (f"Data de referência dos relatórios: {data.report_date}\n"
+            f"Usuários nos relatórios: {data.total_users} (ativos: {data.active_users}; sem atividade há mais de "
+            f"{data.inactive_days} dias: {len(data.people) + data.omitted})\n"
+            f"Licenças pagas:\n{skus or '- sem dados'}\n\nContas sem atividade:\n{people}{more}")
+
+
 class AiAdvisor:
     def __init__(self, settings: Settings, backend: AiBackend | None = None) -> None:
         self._settings = settings
@@ -227,6 +349,9 @@ class AiAdvisor:
     async def explain_alert(self, alert: AlertInput, mask: Pseudonymizer) -> tuple[Advice, AiResult]:
         user = (f"<alerta>\n{_alert_block(alert, mask)}\n</alerta>\n\n"
                 f"Ambiente: [cliente], Microsoft 365 Business Basic.\n\n{ALERT_TASK}")
+        return await self._advice(user, mask)
+
+    async def _advice(self, user: str, mask: Pseudonymizer) -> tuple[Advice, AiResult]:
         result = await self._backend.complete(system=SYSTEM_PROMPT, user=user, schema=ALERT_SCHEMA,
                                               max_tokens=ALERT_MAX_TOKENS)
         data = result.data
@@ -253,3 +378,24 @@ class AiAdvisor:
             raise AiError("A IA devolveu uma resposta incompleta. Tente de novo.")
         return Overview(mask.restore(str(data["overview"])),
                         tuple(mask.restore(str(p)) for p in priorities[:5])), result
+
+    async def explain_exception(self, item: ExceptionInput, mask: Pseudonymizer) -> tuple[Advice, AiResult]:
+        user = (f"<alerta>\n{_exception_block(item, mask)}\n</alerta>\n\n"
+                f"Ambiente: [cliente], Microsoft 365 Business Basic.\n\n{EXCEPTION_TASK}")
+        return await self._advice(user, mask)
+
+    async def review_licenses(self, data: LicenseInput, mask: Pseudonymizer) -> tuple[LicenseReview, AiResult]:
+        user = (f"<alertas>\n{_license_block(data, mask)}\n</alertas>\n\n"
+                f"Ambiente: [cliente], Microsoft 365 Business Basic.\n\n{LICENSE_TASK}")
+        result = await self._backend.complete(system=SYSTEM_PROMPT, user=user, schema=LICENSE_SCHEMA,
+                                              max_tokens=LICENSE_MAX_TOKENS)
+        raw = result.data
+        items = raw.get("items")
+        if not isinstance(raw.get("overview"), str) or not isinstance(items, list):
+            raise AiError("A IA devolveu uma resposta incompleta. Tente de novo.")
+        clean = tuple(
+            LicenseItem(mask.restore(str(i.get("account", ""))),
+                        str(i.get("action")) if i.get("action") in LICENSE_ACTIONS else "verificar",
+                        mask.restore(str(i.get("reason", ""))))
+            for i in items[:MAX_LICENSE_ITEMS] if isinstance(i, dict))
+        return LicenseReview(mask.restore(str(raw["overview"])), clean, mask.restore(str(raw.get("savings", "")))), result

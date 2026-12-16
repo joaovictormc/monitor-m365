@@ -13,12 +13,22 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core import audit
-from app.core.ai_advisor import AiResult, AlertInput
+from app.core.ai_advisor import (
+    MAX_LICENSE_ITEMS,
+    AiResult,
+    AlertInput,
+    ExceptionInput,
+    LicenseInput,
+    PersonLine,
+)
 from app.core.auth import Principal
 from app.core.db import utcnow
 from app.core.models import Tenant
 from app.core.pseudonym import Pseudonymizer
 from app.modules.advisor.models import KIND_ALERT, AiAnalysis
+from app.modules.permissions import service as permissions
+from app.modules.permissions.state import ItemException, target_matches_group
+from app.modules.usage import service as usage
 from app.modules.health.models import HealthAlert
 from app.modules.health.rules import SEVERITY_LABELS
 from app.modules.usage.models import M365User
@@ -65,10 +75,20 @@ def alert_input(alert: HealthAlert) -> AlertInput:
                       since=alert.first_seen_at.strftime("%d/%m/%Y"))
 
 
+def digest_of(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def cached_by_fingerprint(db: Session, tenant_id: int, kind: str, fp: str) -> AiAnalysis | None:
+    return db.scalar(select(AiAnalysis).where(
+        AiAnalysis.tenant_id == tenant_id, AiAnalysis.kind == kind, AiAnalysis.fingerprint == fp,
+    ).order_by(AiAnalysis.id.desc()).limit(1))
+
+
 def record(db: Session, tenant_id: int, kind: str, content: dict, result: AiResult, requested_by: str,
-           *, alert: HealthAlert | None = None) -> AiAnalysis:
+           *, alert: HealthAlert | None = None, fp: str | None = None) -> AiAnalysis:
     row = AiAnalysis(tenant_id=tenant_id, kind=kind, alert_id=alert.id if alert else None,
-                     fingerprint=fingerprint(alert) if alert else None, content=content, model=result.model,
+                     fingerprint=fp or (fingerprint(alert) if alert else None), content=content, model=result.model,
                      input_tokens=result.input_tokens, output_tokens=result.output_tokens,
                      requested_by=requested_by)
     db.add(row)
@@ -85,3 +105,59 @@ def record_with_audit(db: Session, principal: Principal, tenant_id: int, alert: 
     db.commit()
     return row
 
+
+def record_audited(db: Session, principal: Principal, tenant_id: int, kind: str, fp: str, content: dict,
+                   result: AiResult, action: str, target: str) -> AiAnalysis:
+    """Guarda a análise e registra no audit_log só o que foi pedido e o consumo, nunca o conteúdo."""
+    row = record(db, tenant_id, kind, content, result, principal.username, fp=fp)
+    audit.record(db, principal, action, tenant_id=tenant_id, target=target,
+                 details={"model": result.model, "tokens_in": result.input_tokens,
+                          "tokens_out": result.output_tokens})
+    db.commit()
+    return row
+
+
+# ---------- exceções de permissão ----------
+
+def find_exception(db: Session, tenant_id: int, event_id: int) -> ItemException | None:
+    """A exceção aberta pelo evento, só se o evento é do cliente (a lista vem só dos eventos dele)."""
+    return next((x for x in permissions.exceptions(db, tenant_id, only_active=False) if x.event_id == event_id), None)
+
+
+def exception_input(db: Session, tenant_id: int, item: ItemException) -> ExceptionInput:
+    groups = [g.display_name for g in permissions.sector_groups_of(db, tenant_id)]
+    return ExceptionInput(
+        kind_label=item.label, item_type_label=permissions.ITEM_TYPE_LABELS.get(item.item_type or "", "Item"),
+        library=item.library or "", depth=max(len((item.item_path or "").split("/")) - 1, 0),
+        target=item.target or "", permission=item.permission or "", since=item.since.strftime("%d/%m/%Y"),
+        by=item.by or "", active=item.active,
+        target_is_sector_group=bool(item.target) and any(target_matches_group(item.target, g) for g in groups))
+
+
+def exception_fingerprint(item: ExceptionInput) -> str:
+    return digest_of("|".join(str(v) for v in (item.kind_label, item.item_type_label, item.library, item.depth,
+                                                 item.target, item.permission, item.since, item.by, item.active,
+                                                 item.target_is_sector_group)))
+
+
+# ---------- licenças e contas sem atividade ----------
+
+def license_input(db: Session, tenant_id: int, inactive_days: int) -> LicenseInput | None:
+    """None quando ainda não há coleta de uso. Só as contas sem atividade vão, as mais paradas primeiro."""
+    rows, report_date = usage.user_rows(db, tenant_id, inactive_days)
+    if report_date is None:
+        return None
+    idle = [r for r in rows if r.status != usage.STATUS_ACTIVE]
+    idle.sort(key=lambda r: (r.last_any is not None, r.last_any or report_date))
+    shown = idle[:MAX_LICENSE_ITEMS]
+    totals = usage.license_totals(db, tenant_id)
+    skus = tuple((s.sku_part_number, s.purchased, s.assigned) for s in usage.paid_skus(totals.skus))
+    people = tuple(PersonLine(r.email, r.department or "", r.status,
+                              None if r.last_any is None else (report_date - r.last_any).days, r.received)
+                   for r in shown)
+    return LicenseInput(report_date.strftime("%d/%m/%Y"), len(rows), len(rows) - len(idle), inactive_days, skus,
+                        people, omitted=len(idle) - len(shown))
+
+
+def license_fingerprint(data: LicenseInput) -> str:
+    return digest_of(repr(data))
