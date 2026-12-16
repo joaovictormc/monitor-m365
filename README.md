@@ -181,6 +181,37 @@ python -m uv pip install --python .venv -e ".[dev]"
 
 Os testes não chamam ambientes reais: o Graph é simulado em nível HTTP (inclusive o 302 para o CSV e o 429 com `Retry-After`) e o login usa um OIDC falso. O banco dos testes é criado pela própria migração Alembic (SQLite em arquivo temporário).
 
+### 5.3 Modo demonstração (revisão visual, sem Microsoft)
+
+```bash
+.venv/Scripts/python scripts/dev_demo.py          # http://127.0.0.1:8765/demo/entrar?perfil=tecnico
+```
+
+Sobe o painel com login e Microsoft 365 simulados e dados fictícios (28 usuários, eventos de arquivos e de
+permissões), num SQLite temporário recriado a cada execução. Não lê o `.env` e não chama a Microsoft. Use
+`perfil=gestor` para ver a visão do gestor do cliente. Só para desenvolvimento: o script não faz parte da imagem
+Docker de produção e não deve ser exposto na rede.
+
+### 5.4 Identidade visual
+
+Segue a identidade da LAB (proposta de 29/10/2025): vermelho `#e8263d`, preto `#070707`, branco `#fefefe` e os
+complementares `#fce9eb`, `#3f3f3f`, `#212121`, `#6b6b6b`, `#9b9b9b`; fonte Montserrat. Moldura preta com o logo,
+conteúdo em fundo claro; ações principais em preto e vermelho só para marca, seção atual e foco. O corte inclinado
+das letras do logo marca o item ativo do menu. A fonte e os logos (`app/static/fonts/`, `app/static/lab-*.svg`)
+ficam no próprio app, porque a CSP só aceita recursos de `'self'`. As decisões e os tokens estão no topo de
+`app/static/app.css`.
+
+### 5.5 Exportação em Excel
+
+Os botões **Exportar Excel** das telas Usuários, Arquivos e Permissões › Histórico geram uma planilha `.xlsx` com o visual do painel:
+
+- topo com a marca da LAB, o título, o cliente, os filtros aplicados e quem gerou e quando;
+- cabeçalho preto com linha vermelha, fixo ao rolar e com filtro automático;
+- situações, ações e categorias coloridas como na tela; datas e o ano como valores do Excel, não texto;
+- largura das colunas ajustada ao título; impressão em paisagem, cabendo na largura da página.
+
+Todo texto vindo do Microsoft 365 é gravado como texto, nunca como fórmula, mesmo que comece com `=`, `+`, `-` ou `@`. A geração usa a biblioteca `openpyxl`.
+
 ---
 
 ## 6. Detalhes do módulo 1
@@ -204,7 +235,7 @@ Os testes não chamam ambientes reais: o Graph é simulado em nível HTTP (inclu
   - sem pasta de empresas, `{Empresa}/{Ano}/…` na raiz da biblioteca (estrutura da migração do servidor de arquivos). Ex.: `V L MACIEL/2024/DPTO FISCAL` → V L MACIEL, 2024.
 - **Usuário**: envios feitos por ferramenta de migração vêm no formato interno do SharePoint (`i:0#.f|membership|fulano@org`) e são gravados só como o e-mail. Esses envios também não trazem IP.
 - **Recalcular eventos antigos**: depois de mudar essas regras, `python -m app.modules.audit.reparse` recalcula biblioteca, pasta, nome, Empresa, Ano e usuário de todos os eventos (e os campos dos eventos de permissão do módulo 3) a partir do caminho e do `auditData` guardados, sem chamar a Microsoft (no Docker: `docker compose exec app python -m app.modules.audit.reparse`).
-- **Tela Arquivos**: filtros por período (padrão 7 dias), ação (abriu, baixou, editou, enviou, excluiu, moveu/renomeou, copiou, criou pasta), com o destino de mover, renomear e copiar, usuário, biblioteca, Empresa, Ano e parte do nome; totais por ação; exportação CSV (até 50.000 linhas); histórico de cada arquivo.
+- **Tela Arquivos**: filtros por período (padrão 7 dias), ação (abriu, baixou, editou, enviou, excluiu, moveu/renomeou, copiou, criou pasta), com o destino de mover, renomear e copiar, usuário, biblioteca, Empresa, Ano e parte do nome; totais por ação; exportação em Excel (até 50.000 linhas); histórico de cada arquivo.
 - **Limites da Microsoft**: o log guarda **180 dias** (Audit Standard). `FileAccessed` e `FileModified` não se repetem para o mesmo usuário e arquivo por **5 minutos**; o uso contínuo aparece como `…Extended` ("uso contínuo" na tela). Pela documentação, os eventos costumam levar de 60 a 90 minutos para entrar no log (às vezes mais).
 - **Tabelas**: `file_events` (um evento por linha, com o `auditData` original) e `audit_query_runs` (cada pesquisa pedida ao Graph, com janela e situação).
 
@@ -219,7 +250,7 @@ Os testes não chamam ambientes reais: o Graph é simulado em nível HTTP (inclu
   - *Grupos de setor*: membros, entradas e saídas dos últimos 90 dias e as bibliotecas em que o grupo recebeu acesso. O SharePoint mostra o grupo do Microsoft 365 "Projetos" como "Membros de Projetos"; o app reconhece essas formas.
   - *Acesso por biblioteca*: se a biblioteca tem permissões próprias e o último estado de cada acesso dado ou removido nela.
   - *Exceções em pastas e arquivos*: permissões próprias, acesso direto, links e convites. Cada uma fica "desfeita" quando o item volta a herdar, o acesso é removido, o link é apagado ou o convite é cancelado.
-  - *Histórico*: todos os eventos com filtro por período (padrão 90 dias), categoria e busca por item, pessoa ou grupo; exportação CSV; histórico de cada item.
+  - *Histórico*: todos os eventos com filtro por período (padrão 90 dias), categoria e busca por item, pessoa ou grupo; exportação em Excel; histórico de cada item.
 - **Alterações (só técnico da LAB, com a própria conta)**:
   - *Autorização*: o botão **Autorizar com minha conta** abre um login extra da Microsoft pedindo as três permissões delegadas. A conta precisa ser a mesma que entrou no painel. O token fica só na memória do servidor, indexado por uma chave aleatória da sessão, e o refresh token não é guardado: ao expirar (cerca de 1 hora), o painel pede a autorização de novo. O app roda com **1 processo** (Dockerfile); com mais processos, o técnico teria de autorizar em cada um.
   - *Acesso a pastas* (Permissões › Acesso a pastas): escolhe o site monitorado e a biblioteca, navega pelas subpastas e, na pasta, mostra quem tem acesso **agora**. Na mesma tela: **Conceder** (grupo de setor ou pessoa da coleta de uso, *Leitura* ou *Edição*) e **Remover**, com confirmação. A concessão usa `POST /drives/{id}/items/{id}/invite` com `sendInvitation=false` (sem e-mail), `requireSignIn=true` e **`retainInheritedPermissions=true`**: com `false` (o padrão do SDK) a Microsoft apagaria todos os acessos existentes da pasta no primeiro compartilhamento. Para grupos, o destinatário é o e-mail do grupo (a documentação não confirma o id de grupo); sem e-mail, o id do Entra. Pessoas vão pelo id do Entra. Só pastas abaixo da raiz: acessos da biblioteca inteira continuam no SharePoint. O navegador manda o índice do site, o id da biblioteca (conferido na lista do próprio site) e o caminho (sem `.`/`..`); pessoa e grupo são ids internos do cliente da sessão.
@@ -236,7 +267,7 @@ Os testes não chamam ambientes reais: o Graph é simulado em nível HTTP (inclu
 ```
 app/
   core/            config, db, models (tenants, job_runs, audit_log), auth, tenancy, graph_client,
-                   certificates, scheduler, jobs (base das coletas), exports (CSV), security (CSRF), audit,
+                   certificates, scheduler, jobs (base das coletas), exports (planilhas Excel), security (CSRF), audit,
                    templating, routes, delegated (token do técnico), delegated_graph (Graph em nome dele)
   modules/
     usage/         collector, reports (parse CSV), models, service, routes, templates
@@ -246,7 +277,8 @@ app/
     permissions/   módulo 3: collector (membros e eventos), parsing (auditData), state (bibliotecas e exceções),
                    sector_groups (escolha em Configurações), models, service, routes, actions, folders e
                    manage (alterações do técnico), templates
-  templates/ static/
+  templates/ static/ (app.css, fonts/ Montserrat com licença OFL, lab-*.svg logos da LAB)
+scripts/           dev_demo.py (modo demonstração local)
 alembic/           migrações
 tests/             testes com Graph e login simulados
 docker/ Dockerfile docker-compose.yml Caddyfile

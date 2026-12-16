@@ -11,7 +11,7 @@ from sqlalchemy import Select, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core import jobs
-from app.core.exports import to_csv
+from app.core.exports import Column, Report, to_xlsx, tone_by_value
 from app.core.models import JobRun
 from app.modules.audit.service import covered_until_for
 from app.modules.permissions.collector import JOB_PERMISSIONS
@@ -40,7 +40,7 @@ from app.modules.permissions.state import (
 logger = logging.getLogger(__name__)
 
 PAGE_SIZE = 100
-CSV_MAX_ROWS = 50_000
+EXPORT_MAX_ROWS = 50_000
 STATE_MAX_EVENTS = 50_000  # o log tem no máximo 180 dias; serve só de proteção
 RECENT_CHANGES_DAYS = 90
 
@@ -184,17 +184,26 @@ def item_history(db: Session, tenant_id: int, event_id: int) -> tuple[Permission
     return event, rows
 
 
-CSV_HEADER = ["Data e hora", "Categoria", "Ação", "Quem fez", "Tipo de item", "Item", "Biblioteca", "Para quem",
-              "Tipo", "Permissão", "Grupo do SharePoint", "IP", "Endereço"]
+# Mesmas cores da tela (classes cat-* em app.css)
+CATEGORY_TONES = {"acesso": "info", "convite": "info", "link": "warn", "heranca": "bad", "site": "bad",
+                  "grupo_sp": "ok"}
+EXPORT_COLUMNS = [
+    Column("Data e hora", 17, "datetime"),
+    Column("Categoria", 26, tone=tone_by_value({label: CATEGORY_TONES.get(key, "neutral")
+                                                for key, label in CATEGORY_LABELS.items()})),
+    Column("Ação", 30), Column("Quem fez", 28), Column("Tipo de item", 14), Column("Item", 40),
+    Column("Biblioteca", 20), Column("Para quem", 30), Column("Tipo", 18), Column("Permissão", 14),
+    Column("Grupo do SharePoint", 24), Column("IP", 16), Column("Endereço", 50),
+]
 
 
-def export_csv(db: Session, tenant_id: int, f: HistoryFilters, tz: str) -> str:
+def export_xlsx(db: Session, tenant_id: int, f: HistoryFilters, tz: str, report: Report) -> bytes:
     zone = ZoneInfo(tz)
     titles = library_titles(db, tenant_id)
     rows = db.scalars(_history_query(tenant_id, f, tz).order_by(PermissionEvent.occurred_at.desc())
-                      .limit(CSV_MAX_ROWS))
-    return to_csv(CSV_HEADER, (
-        [_utc(e.occurred_at).astimezone(zone).strftime("%d/%m/%Y %H:%M:%S"),
+                      .limit(EXPORT_MAX_ROWS))
+    return to_xlsx(report, EXPORT_COLUMNS, (
+        [_utc(e.occurred_at).astimezone(zone),
          CATEGORY_LABELS.get(CATEGORY_OF.get(e.operation, ""), ""), OPERATION_LABELS.get(e.operation, e.operation),
          e.user_upn, ITEM_TYPE_LABELS.get(e.item_type or "", e.item_type), e.item_path,
          titles.get(e.library, e.library) if e.library else None, target_label(e.target_name),

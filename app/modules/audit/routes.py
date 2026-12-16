@@ -20,6 +20,7 @@ from app.core import audit as audit_trail
 from app.core import jobs
 from app.core.config import Settings
 from app.core.db import Database
+from app.core.exports import XLSX_MEDIA_TYPE, Report, xlsx_filename
 from app.core.scheduler import JobScheduler
 from app.core.security import verify_csrf
 from app.core.templating import render
@@ -86,11 +87,17 @@ def events(request: Request, eq: EventQuery = Depends(), ctx: TenantContext = De
     return render(request, template, context)
 
 
-@router.get(".csv")
-def events_csv(eq: EventQuery = Depends(), ctx: TenantContext = Depends(get_tenant_context),
-               db: Session = Depends(get_db)) -> Response:
-    filename = f"auditoria-arquivos-{eq.filters.start:%Y%m%d}-{eq.filters.end:%Y%m%d}.csv"
-    return Response(service.export_csv(db, ctx.tenant_id, eq.filters, eq.tz), media_type="text/csv; charset=utf-8",
+@router.get(".xlsx")
+def events_xlsx(eq: EventQuery = Depends(), ctx: TenantContext = Depends(get_tenant_context),
+                db: Session = Depends(get_db)) -> Response:
+    f = eq.filters
+    titles = service.library_titles(db, ctx.tenant_id)
+    report = Report("Movimentação de arquivos", ctx.name, [
+        ("Período", f"{f.start:%d/%m/%Y} a {f.end:%d/%m/%Y}"), ("Ação", service.ACTION_LABELS.get(f.action, f.action)),
+        ("Usuário", f.user), ("Biblioteca", titles.get(f.library, f.library)), ("Empresa", f.company),
+        ("Ano", f.year), ("Nome", f.q)], ctx.principal.name)
+    filename = xlsx_filename("auditoria-arquivos", f"{f.start:%Y%m%d}", f"{f.end:%Y%m%d}")
+    return Response(service.export_xlsx(db, ctx.tenant_id, f, eq.tz, report), media_type=XLSX_MEDIA_TYPE,
                     headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
 

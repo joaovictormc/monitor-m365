@@ -3,7 +3,7 @@
 {% block content %}
 <section class="page-head">
   <div>
-    <p class="eyebrow"><a href="/audit">Auditoria de arquivos</a></p>
+    <nav class="breadcrumb" aria-label="Caminho"><a href="/audit">Arquivos</a></nav>
     <h1>{{ event.file_name or event.object_id }}</h1>
     <dl class="facts">
       <dt>Biblioteca</dt><dd>{{ library_titles.get(event.library, event.library) if event.library else "—" }}</dd>

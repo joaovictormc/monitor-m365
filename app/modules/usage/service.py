@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core import jobs
-from app.core.exports import to_csv
+from app.core.exports import Column, Report, to_xlsx, tone_by_value
 from app.core.models import JobRun
 from app.modules.usage.collector import JOB_USAGE
 from app.modules.usage.models import LicenseSnapshot, M365User, UsageSnapshot
@@ -171,12 +171,14 @@ def user_history(db: Session, tenant_id: int, user_id: int) -> tuple[M365User, l
     return user, [HistoryEntry(d, s) for d, s in entries.items()]
 
 
-CSV_HEADER = ["Nome", "E-mail", "Setor", "Última atividade E-mail", "Última atividade OneDrive",
-              "Última atividade SharePoint", "Última atividade Teams", "Última atividade (qualquer)", "Situação"]
+EXPORT_COLUMNS = [
+    Column("Nome", 28), Column("E-mail", 32), Column("Setor", 20),
+    Column("Última atividade: E-mail", 14, "date"), Column("OneDrive", 13, "date"), Column("SharePoint", 13, "date"),
+    Column("Teams", 13, "date"), Column("Qualquer serviço", 15, "date"),
+    Column("Situação", 12, tone=tone_by_value({"Ativo": "ok", "Inativo": "warn"})),
+]
 
 
-def export_csv(rows: list[UserRow]) -> str:
-    return to_csv(CSV_HEADER, (
-        [r.name, r.email, r.department or "",
-         *[d.strftime("%d/%m/%Y") if d else "" for d in [*(r.last[s] for s in SERVICES), r.last_any]], r.status]
-        for r in rows))
+def export_xlsx(rows: list[UserRow], report: Report) -> bytes:
+    return to_xlsx(report, EXPORT_COLUMNS, (
+        [r.name, r.email, r.department, *(r.last[s] for s in SERVICES), r.last_any, r.status] for r in rows))

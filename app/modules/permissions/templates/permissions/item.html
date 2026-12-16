@@ -3,7 +3,7 @@
 {% block content %}
 <section class="page-head">
   <div>
-    <p class="eyebrow"><a href="/permissions/history">Histórico de permissões</a></p>
+    <nav class="breadcrumb" aria-label="Caminho"><a href="/permissions">Permissões</a><a href="/permissions/history">Histórico</a></nav>
     <h1>{{ event.item_name or event.item_path or event.site_url or event.object_id }}</h1>
     <dl class="facts">
       <dt>Tipo</dt><dd>{{ item_types.get(event.item_type, event.item_type or "—") }}</dd>

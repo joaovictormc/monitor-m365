@@ -36,7 +36,7 @@ def test_other_environment_is_deactivated_on_startup(web: Web) -> None:
 def test_screens_show_only_installation_tenant(web: Web) -> None:
     for login in (web.login_manager_a, web.login_lab):
         login()
-        for path in ("/usage", "/usage/users", "/usage/users.csv", "/usage/collect/status"):
+        for path in ("/usage", "/usage/users", "/usage/users.xlsx", "/usage/collect/status"):
             response = web.client.get(path)
             assert response.status_code == 200, path
             _assert_no_b(response.text)
@@ -47,7 +47,7 @@ def test_query_parameters_cannot_switch_tenant(web: Web) -> None:
     web.login_lab()
     for qs in (f"tenant_id={web.tenant_b}", f"tenant={TENANT_B}", f"tid={TENANT_B}",
                f"selected_tenant_id={web.tenant_b}"):
-        for path in ("/usage", "/usage/users", "/usage/users.csv"):
+        for path in ("/usage", "/usage/users", "/usage/users.xlsx"):
             response = web.client.get(f"{path}?{qs}")
             assert response.status_code == 200
             _assert_no_b(response.text)

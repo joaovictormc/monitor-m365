@@ -83,6 +83,28 @@ from app.modules.usage.collector import UsageCollector  # noqa: E402
 from tests.fakes import FakeDelegatedFactory, FakeFactory, FakeGateway, FakeOidc  # noqa: E402
 from tests.report_fixtures import BARBOZA_USERS, OTHER_CLIENT_USERS, build_reports  # noqa: E402
 
+def xlsx_rows(content: bytes) -> list[list[object]]:
+    """Linhas da planilha exportada a partir do cabeçalho (as 5 primeiras são marca, título e filtros)."""
+    import io
+
+    from openpyxl import load_workbook
+
+    from app.core.exports import HEADER_ROW
+
+    sheet = load_workbook(io.BytesIO(content)).active
+    return [list(r) for r in sheet.iter_rows(min_row=HEADER_ROW, values_only=True)]
+
+
+def xlsx_text(content: bytes) -> str:
+    """Todo o conteúdo da planilha como texto, para buscas simples nos testes."""
+    import io
+
+    from openpyxl import load_workbook
+
+    sheet = load_workbook(io.BytesIO(content)).active
+    return "\n".join(" | ".join("" if v is None else str(v) for v in row) for row in sheet.iter_rows(values_only=True))
+
+
 CSRF_RE = re.compile(r'name="csrf_token" value="([^"]+)"|"X-CSRF-Token": "([^"]+)"')
 
 

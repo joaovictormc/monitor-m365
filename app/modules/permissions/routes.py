@@ -20,6 +20,7 @@ from app.core import audit as audit_trail
 from app.core import jobs
 from app.core.config import Settings
 from app.core.db import Database
+from app.core.exports import XLSX_MEDIA_TYPE, Report, xlsx_filename
 from app.core.scheduler import JobScheduler
 from app.core.security import verify_csrf
 from app.core.templating import render
@@ -94,11 +95,15 @@ def history(request: Request, hq: HistoryQuery = Depends(), ctx: TenantContext =
     return render(request, template, context)
 
 
-@router.get("/history.csv")
-def history_csv(hq: HistoryQuery = Depends(), ctx: TenantContext = Depends(get_tenant_context),
-                db: Session = Depends(get_db)) -> Response:
-    filename = f"permissoes-{hq.filters.start:%Y%m%d}-{hq.filters.end:%Y%m%d}.csv"
-    return Response(service.export_csv(db, ctx.tenant_id, hq.filters, hq.tz), media_type="text/csv; charset=utf-8",
+@router.get("/history.xlsx")
+def history_xlsx(hq: HistoryQuery = Depends(), ctx: TenantContext = Depends(get_tenant_context),
+                 db: Session = Depends(get_db)) -> Response:
+    f = hq.filters
+    report = Report("Histórico de permissões", ctx.name, [
+        ("Período", f"{f.start:%d/%m/%Y} a {f.end:%d/%m/%Y}"),
+        ("Categoria", service.CATEGORY_LABELS.get(f.category, f.category)), ("Busca", f.q)], ctx.principal.name)
+    filename = xlsx_filename("permissoes", f"{f.start:%Y%m%d}", f"{f.end:%Y%m%d}")
+    return Response(service.export_xlsx(db, ctx.tenant_id, f, hq.tz, report), media_type=XLSX_MEDIA_TYPE,
                     headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
 

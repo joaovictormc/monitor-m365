@@ -7,10 +7,11 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
 
+from app.core.exports import XLSX_MEDIA_TYPE
 from app.core.models import AuditLog, JobRun
 from app.modules.audit.collector import JOB_AUDIT
 from app.modules.audit.models import FileEvent
-from tests.conftest import TENANT_A, Web
+from tests.conftest import TENANT_A, Web, xlsx_rows, xlsx_text
 
 SITE = "https://barboza.sharepoint.com/sites/Central"
 RECENT = datetime.now(UTC) - timedelta(hours=2)
@@ -85,11 +86,12 @@ def test_invalid_filters_are_rejected(web: Web) -> None:
 def test_csv_export_contains_only_installation_events(web: Web) -> None:
     _seed(web)
     web.login_manager_a()
-    response = web.client.get("/audit.csv?start=2000-01-01")
+    response = web.client.get("/audit.xlsx?start=2000-01-01")
     assert response.status_code == 200
-    assert response.headers["content-type"].startswith("text/csv")
-    text = response.content.decode("utf-8-sig")
-    assert text.splitlines()[0].startswith("Data e hora;Ação;Usuário")
+    assert response.headers["content-type"] == XLSX_MEDIA_TYPE
+    assert xlsx_rows(response.content)[0][:3] == ["Data e hora", "Ação", "Usuário"]
+    text = xlsx_text(response.content)
+    assert "Período: 01/01/2000 a" in text
     assert "nf.pdf" in text and "antigo.pdf" in text
     assert "plano-secreto" not in text and "zeca@" not in text
 
@@ -109,7 +111,7 @@ def test_query_parameters_cannot_switch_tenant(web: Web) -> None:
     _seed(web)
     web.login_lab()
     for qs in (f"tenant_id={web.tenant_b}", f"tid={web.tenant_b}"):
-        for path in ("/audit", "/audit.csv"):
+        for path in ("/audit", "/audit.xlsx"):
             assert "plano-secreto" not in web.client.get(f"{path}?{qs}&start=2000-01-01").text
 
 
@@ -212,5 +214,4 @@ def test_move_shows_destination_and_delete_filter(web: Web) -> None:
     assert "Moveu/renomeou" in page and "Criou pasta" in page  # totais de todas as ações
     deleted = web.client.get("/audit?action=excluiu").text
     assert "Mandou pasta para a lixeira" in deleted and "rascunho.pdf" not in deleted
-    csv = web.client.get("/audit.csv").content.decode("utf-8-sig")
-    assert "Fiscal/Empresas/ACME/2026/rascunho.pdf" in csv
+    assert "Fiscal/Empresas/ACME/2026/rascunho.pdf" in xlsx_text(web.client.get("/audit.xlsx").content)

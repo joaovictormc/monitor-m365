@@ -8,7 +8,7 @@
 {%- set export_qs = 'department=' ~ (filters.department | urlencode) ~ '&status=' ~ (filters.status | urlencode) ~ '&sort=' ~ filters.sort ~ '&order=' ~ filters.order -%}
 <div class="table-tools">
   <span class="muted">{{ rows | length }} de {{ total }} usuários · referência {{ report_date | date_br }}</span>
-  <a class="btn ghost" href="/usage/users.csv?{{ export_qs }}">Exportar CSV</a>
+  <a class="btn ghost" href="/usage/users.xlsx?{{ export_qs }}">Exportar Excel</a>
 </div>
 <div class="table-wrap">
 <table class="data">

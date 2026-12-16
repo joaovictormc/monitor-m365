@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import io
 import time
-from datetime import date
+from datetime import date, datetime
 
 from sqlalchemy import select
 
+from app.core.exports import XLSX_MEDIA_TYPE, Report
 from app.core.models import JobRun, Tenant
 from app.modules.usage import service
 from app.modules.usage.models import M365User
-from tests.conftest import Web
+from tests.conftest import Web, xlsx_rows, xlsx_text
 
 
 def _row_order(text: str, names: list[str]) -> list[str]:
@@ -71,21 +73,28 @@ def test_invalid_sort_falls_back_and_invalid_status_is_422(web: Web) -> None:
     assert web.client.get("/usage/users?status=Hacker").status_code == 422
 
 
-def test_csv_export(web: Web) -> None:
+def test_xlsx_export(web: Web) -> None:
     web.login_manager_a()
-    response = web.client.get("/usage/users.csv?status=Ativo")
-    assert response.headers["content-type"].startswith("text/csv")
-    assert "attachment" in response.headers["content-disposition"]
-    lines = response.content.decode("utf-8-sig").strip().splitlines()
-    assert lines[0].startswith("Nome;E-mail;Setor")
-    assert len(lines) == 3 and "ana@barboza.com.br" in response.text and "11/12/2026" in response.text
+    response = web.client.get("/usage/users.xlsx?status=Ativo")
+    assert response.headers["content-type"] == XLSX_MEDIA_TYPE
+    assert 'attachment; filename="usuarios-' in response.headers["content-disposition"]
+    rows = xlsx_rows(response.content)
+    assert rows[0][:3] == ["Nome", "E-mail", "Setor"] and rows[0][-1] == "Situação"
+    assert len(rows) == 3 and {r[1] for r in rows[1:]} == {"ana@barboza.com.br", "bruno@barboza.com.br"}
+    ana = next(r for r in rows if r[1] == "ana@barboza.com.br")
+    assert ana[3] == datetime(2026, 12, 11)  # data de verdade, não texto
+    text = xlsx_text(response.content)
+    assert "Barboza Contabilidade" in text and "Situação: Ativo" in text and "GestorA" in text
 
 
-def test_csv_neutralizes_formulas() -> None:
+def test_xlsx_never_writes_formulas() -> None:
+    from openpyxl import load_workbook
+
     row = service.UserRow(1, "=HYPERLINK(\"x\")", "a@b.com", "+cmd", {s: None for s in service.SERVICES},
                           None, "Inativo")
-    text = service.export_csv([row])
-    assert "'=HYPERLINK" in text and "'+cmd" in text
+    content = service.export_xlsx([row], Report("Usuários", "Cliente"))
+    cell = load_workbook(io.BytesIO(content)).active["A7"]
+    assert cell.value == '=HYPERLINK("x")' and cell.data_type == "s"
 
 
 def test_user_detail_shows_history(web: Web) -> None:

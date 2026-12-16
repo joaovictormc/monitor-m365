@@ -4,7 +4,7 @@
 {% include "usage/_concealed.html" %}
 <section class="page-head">
   <div>
-    <p class="eyebrow"><a href="/usage/users">Usuários</a> / {{ ctx.name }}</p>
+    <nav class="breadcrumb" aria-label="Caminho"><a href="/usage/users">Usuários</a></nav>
     <h1>{{ user.display_name or user.upn }}</h1>
     <p class="muted mono">{{ user.email or user.upn }}{% if user.department %} · {{ user.department }}{% endif %}</p>
     {% if user.assigned_products %}<p class="muted">Produtos: {{ user.assigned_products }}</p>{% endif %}

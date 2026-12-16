@@ -5,24 +5,33 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="htmx-config" content='{"includeIndicatorStyles": false, "allowEval": false, "selfRequestsOnly": true}'>
   <title>{% block title %}Monitor M365{% endblock %} · {{ tenant_name }}</title>
-  <link rel="icon" href="data:,">
+  <link rel="icon" href="/static/lab-a.svg" type="image/svg+xml">
+  <link rel="preload" href="/static/fonts/montserrat-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/app.css">
   <script src="/static/htmx.min.js" defer></script>
 </head>
 <body hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}'>
+  {% set path = request.url.path %}
   <header class="topbar">
-    <a class="brand" href="/"><strong>LAB</strong><span>monitor m365 · {{ tenant_name }}</span></a>
+    <a class="brand" href="/" aria-label="LAB Monitor M365, início">
+      <img src="/static/lab-mark-dark.svg" alt="" width="70" height="25">
+      <span class="brand-name">Monitor M365</span>
+    </a>
+    <span class="tenant" title="Ambiente monitorado">{{ tenant_name }}</span>
     {% if principal %}
-    <nav aria-label="Navegação principal">
-      <a href="/usage">Visão geral</a>
-      <a href="/usage/users">Usuários</a>
-      <a href="/audit">Arquivos</a>
-      <a href="/permissions">Permissões</a>
-      {% if principal.role == 'lab_staff' %}<a href="/admin">Configurações</a>{% endif %}
+    <nav class="mainnav" aria-label="Navegação principal">
+      {% macro nav(href, label, active) %}<a href="{{ href }}"{% if active %} aria-current="page"{% endif %}>{{ label }}</a>{% endmacro %}
+      {{ nav("/usage", "Visão geral", path == "/usage" or (path.startswith("/usage/") and not path.startswith("/usage/users"))) }}
+      {{ nav("/usage/users", "Usuários", path.startswith("/usage/users")) }}
+      {{ nav("/audit", "Arquivos", path.startswith("/audit")) }}
+      {{ nav("/permissions", "Permissões", path.startswith("/permissions")) }}
+      {% if principal.role == 'lab_staff' %}{{ nav("/admin", "Configurações", path.startswith("/admin")) }}{% endif %}
     </nav>
     <form method="post" action="/auth/logout" class="who">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      {{ principal.name }} · <button type="submit" class="linklike">Sair</button>
+      <span class="who-name">{{ principal.name }}</span>
+      <span class="who-role">{{ "Técnico LAB" if principal.role == 'lab_staff' else "Gestor" }}</span>
+      <button type="submit" class="linklike">Sair</button>
     </form>
     {% endif %}
   </header>
@@ -30,8 +39,9 @@
     {% block content %}{% endblock %}
   </main>
   <footer class="footer">
-    Os relatórios de uso da Microsoft chegam com <strong>1 a 2 dias de atraso</strong>: a “data de referência”
-    é o último dia consolidado pela Microsoft, não o dia da coleta.
+    <p>Os relatórios de uso da Microsoft chegam com <strong>1 a 2 dias de atraso</strong>: a “data de referência”
+      é o último dia consolidado pela Microsoft, não o dia da coleta.</p>
+    <p class="footer-brand">LAB Tecnologia e Inovação</p>
   </footer>
 </body>
 </html>

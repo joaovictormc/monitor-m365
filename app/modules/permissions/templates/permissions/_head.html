@@ -1,6 +1,5 @@
 <section class="page-head">
   <div>
-    <p class="eyebrow">Permissões</p>
     <h1>{{ heading }}</h1>
     <p class="muted">Montado a partir do log de auditoria do Microsoft Purview{% if oldest_event %} (eventos desde
       <strong>{{ oldest_event | date_br }}</strong>){% endif %}, coletado até <strong>{{ covered_until | date_br if covered_until else "—" }}</strong>.

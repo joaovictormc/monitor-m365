@@ -7,11 +7,12 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
 
+from app.core.exports import XLSX_MEDIA_TYPE
 from app.core.graph_client import DirectoryGroup
 from app.core.models import AuditLog, JobRun
 from app.modules.permissions.collector import JOB_PERMISSIONS
 from app.modules.permissions.models import GroupMembership, PermissionEvent, SectorGroup
-from tests.conftest import TENANT_A, Web
+from tests.conftest import TENANT_A, Web, xlsx_rows, xlsx_text
 
 SITE = "https://barboza.sharepoint.com/sites/Central"
 RECENT = datetime.now(UTC) - timedelta(days=2)
@@ -131,10 +132,10 @@ def test_history_filters_csv_and_isolation(web: Web) -> None:
     assert "treinamento.pdf" in search and "Empresas INATIVAS" not in search
     assert web.client.get("/permissions/history?category=tudo").status_code == 422
 
-    csv = web.client.get("/permissions/history.csv?start=2000-01-01")
-    assert csv.status_code == 200 and csv.headers["content-type"].startswith("text/csv")
-    text = csv.content.decode("utf-8-sig")
-    assert text.splitlines()[0].startswith("Data e hora;Categoria;Ação")
+    export = web.client.get("/permissions/history.xlsx?start=2000-01-01")
+    assert export.status_code == 200 and export.headers["content-type"] == XLSX_MEDIA_TYPE
+    assert xlsx_rows(export.content)[0][:3] == ["Data e hora", "Categoria", "Ação"]
+    text = xlsx_text(export.content)
     assert "treinamento.pdf" in text and "plano-secreto" not in text and "zeca@" not in text
 
 
@@ -150,7 +151,7 @@ def test_query_parameters_cannot_switch_tenant(web: Web) -> None:
     _seed(web)
     web.login_lab()
     for qs in (f"tenant_id={web.tenant_b}", f"tid={web.tenant_b}"):
-        for path in ("/permissions", "/permissions/history", "/permissions/history.csv"):
+        for path in ("/permissions", "/permissions/history", "/permissions/history.xlsx"):
             text = web.client.get(f"{path}?{qs}&start=2000-01-01&status=todas").text
             assert "plano-secreto" not in text and "Rival" not in text
 
@@ -331,4 +332,4 @@ def test_file_screen_shows_current_library_name(web: Web) -> None:
     page = web.client.get("/audit").text
     assert "Societário" in page and "Nome do Rival" not in page
     assert 'value="Societrio"' in page  # o filtro continua pelo endereço
-    assert "Societário" in web.client.get("/audit.csv").content.decode("utf-8-sig")
+    assert "Societário" in xlsx_text(web.client.get("/audit.xlsx").content)

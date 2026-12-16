@@ -10,7 +10,7 @@ from sqlalchemy import Select, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core import jobs
-from app.core.exports import to_csv
+from app.core.exports import Column, Report, to_xlsx, tone_by_value
 from app.core.models import JobRun
 from app.modules.audit.collector import JOB_AUDIT
 from app.modules.audit.models import AuditQueryRun, FileEvent
@@ -26,7 +26,7 @@ from app.modules.permissions.libraries import library_titles  # noqa: F401 - tam
 
 DEFAULT_PERIOD_DAYS = 7
 PAGE_SIZE = 100
-CSV_MAX_ROWS = 50_000
+EXPORT_MAX_ROWS = 50_000
 HISTORY_MAX_ROWS = 500
 
 
@@ -135,10 +135,6 @@ def covered_until_for(db: Session, tenant_id: int, kind: str) -> datetime | None
         AuditQueryRun.tenant_id == tenant_id, AuditQueryRun.status == "succeeded", same_kind))
 
 
-CSV_HEADER = ["Data e hora", "Ação", "Usuário", "Arquivo ou pasta", "Biblioteca", "Empresa", "Ano", "Pasta", "IP",
-              "Caminho completo", "Destino"]
-
-
 def destination(event: FileEvent) -> str | None:
     """Para mover, renomear e copiar: para onde foi (DestinationRelativeUrl + DestinationFileName)."""
     if event.operation not in WITH_DESTINATION or not isinstance(event.audit_data, dict):
@@ -152,12 +148,24 @@ def destination(event: FileEvent) -> str | None:
     return path if folder != name else folder
 
 
-def export_csv(db: Session, tenant_id: int, f: EventFilters, tz: str) -> str:
+# Mesmas cores da tela: consulta em azul, mudança em âmbar, criação em verde, perda em vermelho
+ACTION_TONES = {"abriu": "info", "baixou": "info", "editou": "warn", "moveu": "warn", "copiou": "warn",
+                "enviou": "ok", "criou": "ok", "excluiu": "bad"}
+EXPORT_COLUMNS = [
+    Column("Data e hora", 17, "datetime"),
+    Column("Ação", 22, tone=tone_by_value({OPERATION_LABELS[op]: ACTION_TONES.get(action, "neutral")
+                                            for op, action in ACTION_OF.items()})),
+    Column("Usuário", 30), Column("Arquivo ou pasta", 34), Column("Biblioteca", 20), Column("Empresa", 26),
+    Column("Ano", 8, "number"), Column("Pasta", 40), Column("IP", 16), Column("Endereço", 50), Column("Destino", 40),
+]
+
+
+def export_xlsx(db: Session, tenant_id: int, f: EventFilters, tz: str, report: Report) -> bytes:
     zone = ZoneInfo(tz)
     titles = library_titles(db, tenant_id)
-    rows = db.scalars(_filtered(tenant_id, f, tz).order_by(FileEvent.occurred_at.desc()).limit(CSV_MAX_ROWS))
-    return to_csv(CSV_HEADER, (
-        [_as_utc(e.occurred_at).astimezone(zone).strftime("%d/%m/%Y %H:%M:%S"),
+    rows = db.scalars(_filtered(tenant_id, f, tz).order_by(FileEvent.occurred_at.desc()).limit(EXPORT_MAX_ROWS))
+    return to_xlsx(report, EXPORT_COLUMNS, (
+        [_as_utc(e.occurred_at).astimezone(zone),
          OPERATION_LABELS.get(e.operation, e.operation), e.user_upn, e.file_name,
          titles.get(e.library, e.library) if e.library else None, e.company, e.year,
          e.folder_path, e.client_ip, e.object_id, destination(e)]

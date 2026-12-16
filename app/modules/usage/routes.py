@@ -17,6 +17,7 @@ from starlette.responses import Response
 from app.core import audit
 from app.core.auth import Principal
 from app.core.db import Database
+from app.core.exports import XLSX_MEDIA_TYPE, Report, xlsx_filename
 from app.core.scheduler import JobScheduler
 from app.core.security import verify_csrf
 from app.core.templating import render
@@ -87,8 +88,8 @@ def users(
     return render(request, template, context)
 
 
-@router.get("/usage/users.csv")
-def users_csv(
+@router.get("/usage/users.xlsx")
+def users_xlsx(
     department: str = Query("", max_length=200),
     status: StatusFilter = Query(""),
     sort: str = Query("name", max_length=30),
@@ -99,8 +100,9 @@ def users_csv(
     rows, _ = service.user_rows(db, ctx.tenant_id, ctx.inactive_days)
     shown = service.filter_and_sort(rows, department=department or None, status=status or None,
                                     sort=sort, descending=order == "desc")
-    filename = f"usuarios-{datetime.now():%Y%m%d}.csv"
-    return Response(service.export_csv(shown), media_type="text/csv; charset=utf-8",
+    report = Report("Usuários", ctx.name, [("Setor", department), ("Situação", status)], ctx.principal.name)
+    filename = xlsx_filename("usuarios", f"{datetime.now():%Y%m%d}")
+    return Response(service.export_xlsx(shown, report), media_type=XLSX_MEDIA_TYPE,
                     headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import mimetypes
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import timedelta
@@ -34,6 +35,9 @@ from app.modules.permissions.folders import router as permissions_folders_router
 from app.modules.permissions.routes import router as permissions_router
 from app.modules.usage.collector import GraphFactory, UsageCollector
 from app.modules.usage.routes import router as usage_router
+
+# A fonte da identidade visual é .woff2; nem todo sistema registra esse tipo (o Windows não registra)
+mimetypes.add_type("font/woff2", ".woff2")
 
 logger = logging.getLogger(__name__)
 
