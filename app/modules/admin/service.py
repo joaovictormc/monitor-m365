@@ -22,6 +22,7 @@ from app.core.graph_client import (
     GraphError,
 )
 from app.core.models import Tenant
+from app.modules.security.collector import PART_PERMISSIONS
 from app.modules.audit.paths import site_root
 from app.modules.usage.collector import GraphFactory
 
@@ -166,6 +167,7 @@ async def run_connection_test(graph_factory: GraphFactory, entra_tenant_id: str)
             has_department = ROLE_USER_READ_ALL in roles
             has_audit = ROLE_AUDIT_SHAREPOINT in roles
             has_groups = ROLE_GROUP_MEMBER_READ in roles
+            security_missing = sorted(set(PART_PERMISSIONS.values()) - roles)
     except GraphError as exc:
         return ConnectionTestResult(False, str(exc))
     except Exception as exc:  # noqa: BLE001 - erros do azure-identity (ex.: consentimento ausente)
@@ -178,6 +180,8 @@ async def run_connection_test(graph_factory: GraphFactory, entra_tenant_id: str)
                 f" Auditoria de arquivos: indisponível. Para ativar, conceda {ROLE_AUDIT_SHAREPOINT} (aplicativo).")
     message += (f" Grupos de setor: ativo ({ROLE_GROUP_MEMBER_READ})." if has_groups else
                 f" Grupos de setor: indisponível. Para ativar, conceda {ROLE_GROUP_MEMBER_READ} (aplicativo).")
+    message += (" Segurança: todas as partes ativas." if not security_missing else
+                f" Segurança: faltam {', '.join(security_missing)} (aplicativo); essas partes ficam de fora.")
     return ConnectionTestResult(True, message, (), len(skus))
 
 

@@ -31,8 +31,12 @@ from app.modules.admin.routes import router as admin_router
 from app.modules.audit.collector import AuditCollector
 from app.modules.audit.routes import router as audit_router
 from app.modules.health.collector import HealthCollector
+from app.core.ai_advisor import AiAdvisor, AiBackend
+from app.modules.advisor.routes import router as advisor_router
 from app.modules.health.notify import AlertNotifier
 from app.modules.health.routes import router as health_router
+from app.modules.security.collector import SecurityCollector
+from app.modules.security.routes import router as security_router
 from app.modules.permissions.actions import router as permissions_actions_router
 from app.modules.permissions.collector import PermissionsCollector
 from app.modules.permissions.folders import router as permissions_folders_router
@@ -67,6 +71,7 @@ def create_app(
     oidc: OidcClient | None = None,
     delegated_graph: DelegatedGraphFactory | None = None,
     mailer: Mailer | None = None,
+    ai_backend: AiBackend | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     database = database or Database(settings.database_url)
@@ -81,10 +86,12 @@ def create_app(
                                      first_window=timedelta(days=settings.audit_first_window_days))
     permissions_collector = PermissionsCollector(database, graph_factory,
                                                  first_window=timedelta(days=settings.audit_first_window_days))
-    notifier = AlertNotifier(settings, database, mailer or SmtpMailer(settings))
+    advisor = AiAdvisor(settings, ai_backend)
+    notifier = AlertNotifier(settings, database, mailer or SmtpMailer(settings), advisor)
     health_collector = HealthCollector(database, graph_factory, notifier)
+    security_collector = SecurityCollector(database, graph_factory)
     scheduler = JobScheduler(settings, collector, audit_collector, permissions_collector, health_collector,
-                             digest_sender=notifier)
+                             digest_sender=notifier, security_collector=security_collector)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -108,7 +115,9 @@ def create_app(
     app.state.audit_collector = audit_collector
     app.state.permissions_collector = permissions_collector
     app.state.health_collector = health_collector
+    app.state.security_collector = security_collector
     app.state.notifier = notifier
+    app.state.advisor = advisor
     app.state.scheduler = scheduler
     app.state.templates = build_templates(settings.timezone)
 
@@ -138,6 +147,8 @@ def create_app(
     app.include_router(permissions_actions_router)
     app.include_router(permissions_folders_router)
     app.include_router(health_router)
+    app.include_router(advisor_router)
+    app.include_router(security_router)
     return app
 
 

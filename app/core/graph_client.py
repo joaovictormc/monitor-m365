@@ -42,6 +42,7 @@ from msgraph.generated.users.users_request_builder import UsersRequestBuilder
 from msgraph_core import GraphClientFactory
 
 from app.core.certificates import CertificateMaterial
+from app.core.security_graph import MsSecurityGraph, SecurityGateway
 
 logger = logging.getLogger(__name__)
 
@@ -199,6 +200,9 @@ class GraphGateway(Protocol):
     async def list_audit_records(self, query_id: str) -> list[AuditRecord]: ...
 
     def granted_app_roles(self) -> set[str]: ...
+
+    @property
+    def security(self) -> SecurityGateway: ...
 
 
 SleepFn = Callable[[float], Awaitable[None]]
@@ -408,6 +412,11 @@ class MsGraphGateway:
             page = await with_transient_retry(request.with_url(next_link).get, sleep=self._sleep,
                                               description="auditLog/records")
         return records
+
+    @property
+    def security(self) -> SecurityGateway:
+        """Leituras de segurança (cada parte com sua permissão; ver app/core/security_graph.py)."""
+        return MsSecurityGraph(self._client, with_transient_retry, self._sleep)
 
     def granted_app_roles(self) -> set[str]:
         """Permissões de aplicativo consentidas no cliente (claim roles do token)."""

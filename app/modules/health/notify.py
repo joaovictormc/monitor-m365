@@ -11,16 +11,21 @@ import html
 import logging
 from dataclasses import dataclass
 from datetime import datetime
+from collections.abc import Callable
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 
+from app.core.ai_advisor import AiAdvisor, AiError, AlertInput, Overview
 from app.core.config import Settings
 from app.core.db import Database, utcnow
 from app.core.exports import Report
 from app.core.mailer import Attachment, Mailer, MailError, OutgoingMail
 from app.core.models import JobRun, Tenant
+from app.core.pseudonym import Pseudonymizer
+from app.modules.advisor import service as advisor_service
+from app.modules.advisor.models import KIND_DIGEST as AI_KIND_DIGEST
 from app.modules.health.models import HealthAlert
 from app.modules.health.rules import CRITICAL, SEVERITY_LABELS, open_alerts
 from app.modules.usage import service as usage
@@ -55,11 +60,22 @@ def recipients(tenant: Tenant) -> tuple[str, ...]:
     return tuple(dict.fromkeys(e.strip().lower() for e in emails if e and e.strip()))
 
 
+@dataclass(frozen=True)
+class _AiDigest:
+    """O que a IA precisa para o parecer semanal e como refazer o e-mail com o resultado."""
+
+    alerts: list[AlertInput]
+    mask: Pseudonymizer
+    rebuild: Callable[[Overview], OutgoingMail]
+
+
 class AlertNotifier:
-    def __init__(self, settings: Settings, database: Database, mailer: Mailer) -> None:
+    def __init__(self, settings: Settings, database: Database, mailer: Mailer,
+                 advisor: AiAdvisor | None = None) -> None:
         self._settings = settings
         self._db = database
         self._mailer = mailer
+        self._advisor = advisor
 
     async def send_new_critical(self, tenant_id: int) -> SendOutcome:
         """Críticos ainda não avisados. Marcados como avisados só depois do envio bem-sucedido."""
@@ -91,7 +107,9 @@ class AlertNotifier:
                     and await asyncio.to_thread(self._same_as_last, tenant_id, prepared)):
                 await asyncio.to_thread(self._record, tenant_id, kind, trigger, triggered_by, prepared)
             return prepared
-        mail, alert_ids = prepared
+        mail, alert_ids, ai_digest = prepared
+        if ai_digest is not None:
+            mail = await self._with_ai_overview(tenant_id, mail, ai_digest)
         try:
             await asyncio.to_thread(self._mailer.send, mail)
         except (MailError, ValueError) as exc:
@@ -103,7 +121,28 @@ class AlertNotifier:
         await asyncio.to_thread(self._record, tenant_id, kind, trigger, triggered_by, outcome)
         return outcome
 
-    def _prepare(self, tenant_id: int, kind: str) -> SendOutcome | tuple[OutgoingMail, list[int]]:
+    async def _with_ai_overview(self, tenant_id: int, mail: OutgoingMail, digest: _AiDigest) -> OutgoingMail:
+        """Parecer da IA no resumo. Qualquer falha dela deixa o resumo sair como sempre, sem o parecer."""
+        assert self._advisor is not None
+        try:
+            overview, result = await self._advisor.weekly_overview(digest.alerts, digest.mask)
+        except AiError as exc:
+            logger.warning("Parecer da IA não gerado para o cliente %s: %s", tenant_id, exc)
+            return mail
+        except Exception:  # noqa: BLE001 - o resumo não pode deixar de sair por causa da IA
+            logger.exception("Parecer da IA falhou para o cliente %s", tenant_id)
+            return mail
+        await asyncio.to_thread(self._record_ai, tenant_id, overview, result)
+        return digest.rebuild(overview)
+
+    def _record_ai(self, tenant_id: int, overview: Overview, result: Any) -> None:
+        with self._db.session() as db:
+            advisor_service.record(db, tenant_id, AI_KIND_DIGEST,
+                                   {"overview": overview.overview, "priorities": list(overview.priorities)},
+                                   result, "sistema")
+            db.commit()
+
+    def _prepare(self, tenant_id: int, kind: str) -> SendOutcome | tuple[OutgoingMail, list[int], _AiDigest | None]:
         with self._db.session() as db:
             tenant = db.get(Tenant, tenant_id)
             if tenant is None or not tenant.is_active:
@@ -122,9 +161,17 @@ class AlertNotifier:
                 return SendOutcome("skipped", "SMTP não configurado no servidor (SMTP_HOST)", len(to), len(alerts))
             views = [_AlertView(a.severity, a.title, a.detail or "", a.first_seen_at) for a in alerts]
             attachments = (users_attachment(db, tenant, self._settings.timezone),) if kind == KIND_DIGEST else ()
-            mail = compose(tenant.name, views, kind, to, self._settings.app_base_url, self._settings.timezone,
-                           tuple(a for a in attachments if a is not None))
-            return mail, [a.id for a in alerts]
+            files = tuple(a for a in attachments if a is not None)
+
+            def build(ai: Overview | None = None) -> OutgoingMail:
+                return compose(tenant.name, views, kind, to, self._settings.app_base_url, self._settings.timezone,
+                               files, ai)
+
+            ai_digest = None
+            if kind == KIND_DIGEST and alerts and self._advisor is not None and self._advisor.digest_enabled:
+                ai_digest = _AiDigest([advisor_service.alert_input(a) for a in alerts],
+                                      advisor_service.pseudonymizer(db, tenant), build)
+            return build(), [a.id for a in alerts], ai_digest
 
     def _same_as_last(self, tenant_id: int, outcome: SendOutcome) -> bool:
         """Envio automático pulado pelo mesmo motivo do anterior: não gera outro registro igual."""
@@ -171,7 +218,7 @@ def users_attachment(db: Any, tenant: Tenant, timezone: str) -> Attachment | Non
 
 
 def compose(tenant_name: str, alerts: list[_AlertView], kind: str, to: tuple[str, ...], base_url: str,
-            timezone: str, attachments: tuple[Attachment, ...] = ()) -> OutgoingMail:
+            timezone: str, attachments: tuple[Attachment, ...] = (), ai: Overview | None = None) -> OutgoingMail:
     zone = ZoneInfo(timezone)
     link = f"{base_url.rstrip('/')}/health"
     name = " ".join(tenant_name.split())  # sem quebras de linha no assunto
@@ -194,10 +241,26 @@ def compose(tenant_name: str, alerts: list[_AlertView], kind: str, to: tuple[str
         body_text = "Nenhum alerta aberto. O ambiente está em ordem."
     note = "Em anexo: planilha de uso dos usuários (a mesma da tela Usuários)." if attachments else ""
     note_text = f"\n\n{note}" if note else ""
-    text = f"{heading}\n{name}\n\n{body_text}{note_text}\n\nVeja no painel: {link}\n\nLAB Tecnologia e Inovação · Monitor M365\n"
+    ai_text = ""
+    if ai is not None:
+        items = "\n".join(f"{i}. {p}" for i, p in enumerate(ai.priorities, 1))
+        ai_text = (f"\n\nParecer da IA (sugestão: confira antes de agir)\n{ai.overview}"
+                   f"{chr(10) + items if items else ''}")
+    text = f"{heading}\n{name}\n\n{body_text}{ai_text}{note_text}\n\nVeja no painel: {link}\n\nLAB Tecnologia e Inovação · Monitor M365\n"
 
     e = html.escape
     note_html = f'<tr><td style="padding:8px 20px 0;color:#3f3f3f">{e(note)}</td></tr>' if note else ""
+    ai_html = ""
+    if ai is not None:
+        items_html = "".join(f'<li style="margin:4px 0">{e(p)}</li>' for p in ai.priorities)
+        ai_html = (
+            '<tr><td style="padding:12px 20px 4px"><div style="border-left:3px solid #e8263d;background:#f4f4f3;'
+            'padding:12px 14px"><div style="font-size:12px;font-weight:700;letter-spacing:.04em;color:#6b6b6b">'
+            'PARECER DA IA</div>'
+            f'<p style="margin:6px 0;color:#212121">{e(ai.overview)}</p>'
+            f'{"<ol style=margin:6px 0;padding-left:20px;color:#212121>" + items_html + "</ol>" if items_html else ""}'
+            '<div style="font-size:12px;color:#6b6b6b">Sugestão gerada por IA: confira antes de agir.</div>'
+            '</div></td></tr>')
     rows = "".join(
         f'<tr><td style="padding:10px 12px;border-bottom:1px solid #e3e3e1;vertical-align:top;white-space:nowrap">'
         f'<span style="display:inline-block;padding:2px 8px;border-radius:3px;font-size:12px;font-weight:700;'
@@ -217,7 +280,7 @@ LAB <span style="color:#e8263d">·</span> Monitor M365</td></tr>
 <tr><td style="padding:20px 20px 8px"><div style="font-size:20px;font-weight:700;color:#070707">{e(heading)}</div>
 <div style="color:#6b6b6b;margin-top:4px">{e(name)}</div></td></tr>
 <tr><td style="padding:8px 20px 4px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0">{rows}</table></td></tr>
-{note_html}
+{ai_html}{note_html}
 <tr><td style="padding:16px 20px 24px"><a href="{e(link)}" style="display:inline-block;background:#070707;color:#fefefe;text-decoration:none;font-weight:700;padding:10px 16px">Abrir o painel</a></td></tr>
 <tr><td style="padding:12px 20px;border-top:1px solid #e3e3e1;color:#6b6b6b;font-size:12px">LAB Tecnologia e Inovação · os relatórios da Microsoft chegam com 1 a 2 dias de atraso.</td></tr>
 </table></td></tr></table></body></html>"""

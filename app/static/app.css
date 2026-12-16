@@ -179,6 +179,16 @@ textarea { line-height: 1.45; }
 .kpis-compact { grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); }
 .kpis-compact .kpi { padding: var(--space-3) var(--space-4); border-top: 1px solid var(--line); margin-top: -1px; }
 .kpis-compact .kpi-value { font-size: 1.55rem; }
+.kpi-link { color: inherit; text-decoration: none; transition: background var(--duration); }
+.kpi-link:hover, .kpi-link:focus-visible { background: var(--row-hover); }
+.kpi-link:focus-visible { outline: 2px solid var(--black); outline-offset: -2px; }
+.kpi-bad .kpi-value { color: var(--bad); }
+.panel.env > .kpis { margin: 0 calc(-1 * var(--space-4)) calc(-1 * var(--space-4)); border: 0; border-top: 1px solid var(--line);
+  border-radius: 0; box-shadow: none; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.panel.env .kpi { border-left: 1px solid var(--line); border-top: 0; margin-top: 0; }
+.panel.env .kpi:nth-child(5n+1) { border-left: 0; }
+.panel.env .kpi:nth-child(n+6) { border-top: 1px solid var(--line); }
+.kpi-value.kpi-word { font-size: 1.15rem; line-height: 1.6; letter-spacing: 0; }
 
 /* ---------- tabelas ---------- */
 .table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-m);
@@ -296,6 +306,10 @@ meter.usage:-moz-meter-sub-sub-optimum::-moz-meter-bar { background: var(--red);
   .kpi + .kpi + .kpi { border-left: 1px solid var(--line); }
   .kpi-lead { grid-column: 1 / -1; padding: var(--space-4) var(--space-3); }
   .kpi-value { font-size: 1.7rem; }
+  .panel.env > .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .panel.env .kpi { border-left: 0; border-top: 1px solid var(--line); }
+  .panel.env .kpi:nth-child(even) { border-left: 1px solid var(--line); }
+  .panel.env .kpi:nth-child(-n+2) { border-top: 0; }
   .split { grid-template-columns: 1fr; }
   .collect { justify-items: start; }
   .collect-state { text-align: left; }
@@ -305,6 +319,19 @@ meter.usage:-moz-meter-sub-sub-optimum::-moz-meter-bar { background: var(--red);
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* IA nos alertas: botão, indicador de espera e caixa da análise */
+.ai-action { margin-top: var(--space-2); display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.ai-wait { font-size: 0.82rem; color: var(--muted); opacity: 0; transition: opacity var(--duration); }
+.ai-wait.htmx-request { opacity: 1; }
+.ai-slot:empty { display: none; }
+.ai-box { margin-top: var(--space-2); padding: var(--space-3); background: var(--ground); border-left: 3px solid var(--red);
+  border-radius: 0 var(--radius-s) var(--radius-s) 0; max-width: 72ch; }
+.ai-box p { margin: 0 0 var(--space-2); }
+.ai-label { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.ai-steps { margin: 0 0 var(--space-2); padding-left: 1.3rem; }
+.ai-steps li { margin: 0.25rem 0; }
+.ai-caution { color: var(--warn); }
 
 /* Saúde: listas longas recolhidas e resumo dos apps de e-mail */
 details.more { margin-top: var(--space-3); }

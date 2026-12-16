@@ -9,6 +9,9 @@ Dashboard hospedado pela LAB para monitorar e administrar o Microsoft 365 (Busin
 | 2. Auditoria de arquivos | **pronto** | Quem abriu, baixou, editou, enviou, excluiu, moveu, copiou ou criou arquivos e pastas no SharePoint (log de auditoria do Purview) |
 | 3. Gestão de permissões | **pronto** | Membros dos grupos de setor, acesso por biblioteca e exceções em pastas e arquivos (compartilhamentos, links, permissões próprias), a partir do log de auditoria. O técnico da LAB também pode conceder e remover acesso a pastas (tela *Acesso a pastas*) e incluir ou remover membros dos grupos de setor, com a própria conta |
 | 4. Saúde do ambiente | **pronto** | Armazenamento (caixas de e-mail, SharePoint, OneDrive), licenças sem uso ou em contas bloqueadas, convidados externos, senhas antigas e apps usados para acessar o e-mail, com alertas no painel e por e-mail (resumo semanal e críticos no mesmo dia) |
+| 5. Segurança | **pronto** | Administradores e funções, padrões de segurança (MFA), regras de caixa que encaminham e-mail para fora, saúde dos serviços e comunicados da Microsoft, Secure Score, eventos do Exchange (regras, permissões em caixas, exclusões em massa) e logins com sucesso e falha pelo log do Purview, com alertas |
+
+A **Visão geral** traz também o quadro *Situação do ambiente*: alertas abertos, SharePoint, caixas perto do limite, padrões de segurança, Secure Score, administradores globais, encaminhamento externo, falhas de login, serviços da Microsoft e movimentação de arquivos, cada um com link para a tela de detalhe.
 
 Stack: Python 3.12, FastAPI, msgraph-sdk, azure-identity, msal, Jinja2 + HTMX, PostgreSQL (SQLAlchemy 2 + Alembic), APScheduler, Docker Compose com Caddy (HTTPS).
 
@@ -48,6 +51,14 @@ Portal Entra (entra.microsoft.com) › **Identidade › Aplicativos › Registro
 | Aplicativo | `User.Read.All` (opcional) | `GET /users?$select=…`: **setor** de cada usuário e, na saúde do ambiente, conta bloqueada, licenças atribuídas, tipo (membro ou convidado), data de criação e da última troca de senha |
 | Aplicativo | `AuditLogsQuery-SharePoint.Read.All` (módulos 2 e 3) | `POST /security/auditLog/queries` e leitura dos registros do SharePoint (arquivos, compartilhamento e permissões) |
 | Aplicativo | `GroupMember.Read.All` (módulo 3) | `GET /groups` e `GET /groups/{id}/members`: lista de grupos e membros dos grupos de setor |
+| Aplicativo | `RoleManagement.Read.Directory` (segurança) | `GET /roleManagement/directory/roleAssignments?$expand=principal` e `roleDefinitions`: administradores e funções |
+| Aplicativo | `Policy.Read.All` (segurança) | `GET /policies/identitySecurityDefaultsEnforcementPolicy`: padrões de segurança ligados ou não |
+| Aplicativo | `MailboxSettings.Read` (segurança) | `GET /users/{upn}/mailFolders/inbox/messageRules`: regras que encaminham ou redirecionam e-mail |
+| Aplicativo | `ServiceHealth.Read.All` (segurança) | `GET /admin/serviceAnnouncement/healthOverviews` e `issues`: situação dos serviços e incidentes |
+| Aplicativo | `ServiceMessage.Read.All` (segurança) | `GET /admin/serviceAnnouncement/messages`: comunicados e mudanças anunciadas |
+| Aplicativo | `SecurityEvents.Read.All` (segurança) | `GET /security/secureScores` e `secureScoreControlProfiles`: nota e ações recomendadas |
+| Aplicativo | `AuditLogsQuery-Exchange.Read.All` (segurança) | Pesquisa no log de auditoria dos eventos do Exchange (regras de caixa, permissões em caixas, exclusões) |
+| Aplicativo | `AuditLogsQuery-Entra.Read.All` (segurança) | Pesquisa no log de auditoria dos logins (`UserLoggedIn`, `UserLoginFailed`) |
 | Delegada | `openid`, `profile`, `offline_access` | Apenas o login OIDC (não dão acesso a dados) |
 | Delegada | `Files.ReadWrite.All` (módulo 3, alterações) | Navegar pelas pastas (`GET …/children`), ver os acessos atuais (`GET /drives/{id}/items/{id}/permissions`), conceder (`POST …/invite`) e remover um acesso (`DELETE …/permissions/{id}`) |
 | Delegada | `Sites.Read.All` (módulo 3, alterações) | Localizar o site e a biblioteca pelo endereço (`GET /sites/{host}:/{caminho}`, `GET /sites/{id}/drives`) |
@@ -60,6 +71,8 @@ Remova a delegada `User.Read` que o portal adiciona por padrão (não é usada).
 > **Auditoria (`AuditLogsQuery-SharePoint.Read.All`):** é a permissão por serviço, mais restrita que `AuditLogsQuery.Read.All` (que lê o log de todos os serviços). Sem ela, a coleta de auditoria fica como *ignorada* e o técnico vê um aviso na tela Arquivos; o módulo 1 não é afetado.
 
 > **Grupos de setor (`GroupMember.Read.All`):** lê grupos e seus membros, sem acesso a arquivos nem a outros dados dos usuários. Consta como permissão aceita nas páginas `GET /groups` e `GET /groups/{id}/members` da documentação. Sem ela, a tela Permissões continua mostrando os eventos do log, e o técnico vê o aviso de coleta parcial.
+
+> **Segurança (8 permissões de leitura, todas opcionais):** cada parte da tela Segurança depende de uma permissão. Sem ela, a parte aparece como *sem permissão* e as demais seguem; o teste de conexão lista o que falta. **Registro de MFA por usuário ficou de fora:** o relatório `userRegistrationDetails` exige Entra ID P1/P2 (conferido na documentação oficial). **Logins** vêm do log de auditoria do Purview (Audit Standard), que não exige P1; não vêm dos logs de login do Entra. O país não consta no registro, só o IP.
 
 > **Por que não `Sites.FullControl.All`:** varrer as permissões atuais de cada biblioteca e item pelo Graph exige essa permissão, que daria controle total de todos os sites do cliente. O módulo 3 monta o quadro a partir do log de auditoria, sem permissão de arquivo de aplicativo.
 
@@ -135,6 +148,10 @@ Copie `.env.example` para `.env` (o `.env` nunca vai para o repositório).
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURITY` | não | Servidor da caixa da LAB que envia os alertas. `SMTP_SECURITY`: `starttls` (587, padrão), `ssl` (465) ou `none` (só servidor local: com usuário e senha, o app recusa `none` em host remoto). Sem `SMTP_HOST`, os alertas ficam só no painel |
 | `SMTP_USERNAME`, `SMTP_PASSWORD_FILE` ou `SMTP_PASSWORD`, `SMTP_FROM` | se `SMTP_HOST` | Login e remetente. Prefira a senha em arquivo (ex.: `/run/secrets/smtp_password`); use um ou outro, não os dois |
 | `ALERTS_DIGEST_WEEKDAY`, `ALERTS_DIGEST_HOUR` | não | Dia (`mon` … `sun`) e hora do resumo semanal (padrão segunda, 08:00, no `TIMEZONE`) |
+| `ANTHROPIC_API_KEY` ou `ANTHROPIC_API_KEY_FILE` | não | Chave da API da Anthropic (do próprio cliente) que liga a IA nos alertas (seção 11). Use um ou outro; prefira o arquivo (ex.: `/run/secrets/anthropic_api_key`). Sem chave, o painel não mostra o botão |
+| `AI_MODEL` | não | Modelo da IA (padrão `claude-opus-5-5`). Use um modelo Claude 5.x |
+| `AI_DAILY_LIMIT` | não | Análises por dia, somando alertas e resumo semanal (padrão 30) |
+| `AI_DIGEST_ENABLED` | não | Parecer da IA no resumo semanal (padrão `true`; só vale com a chave) |
 
 ---
 
@@ -146,7 +163,7 @@ Copie `.env.example` para `.env` (o `.env` nunca vai para o repositório).
    - Admin Center › **Configurações › Configurações da organização › Serviços › Relatórios** → **desmarque** *Ocultar nomes de usuários, grupos e sites em todos os relatórios*. Sem isso os relatórios trazem hashes no lugar dos e-mails e o painel mostra um aviso.
 2. **No servidor**: crie a instalação do cliente (seção 5.1) com o `.env` preenchido e o `.pem` em `secrets/`.
 3. **No dashboard** (técnico da LAB): **Configurações** → confira os IDs, ajuste os dias para "inativo" e os sites monitorados (ex.: `https://barbozacontabilidade.sharepoint.com/sites/Central`) e clique em **Testar conexão**. O teste pede um token na autoridade do cliente, confere se `Reports.Read.All` e `LicenseAssignment.Read.All` foram consentidas, lê `/subscribedSkus` e informa se o setor (`User.Read.All`), a auditoria (`AuditLogsQuery-SharePoint.Read.All`) e os grupos de setor (`GroupMember.Read.All`) estão ativos. Em **Grupos de setor › Escolher grupos**, marque os grupos do Entra que representam os setores (a lista vem do Entra na hora). No primeiro teste OK, a data do consentimento é registrada.
-4. Em **Visão geral**, **Arquivos**, **Permissões** e **Saúde**, clique em **Coletar agora** para a primeira carga.
+4. Em **Visão geral**, **Arquivos**, **Permissões**, **Segurança** e **Saúde**, clique em **Coletar agora** para a primeira carga.
    Em **Configurações › Alertas por e-mail**, informe os e-mails da LAB e dos gestores e use **Enviar resumo agora** para conferir o SMTP.
    Para as alterações do módulo 3, dê à conta do técnico o papel de proprietário do site monitorado e dos grupos de setor (ou a função Administrador de grupos). Daí em diante as coletas rodam todo dia de madrugada, uma depois da outra (a da saúde por último, porque usa as licenças e a atividade recém-coletadas).
 5. **Auditoria no Purview**: o log de auditoria (Audit Standard) vem ligado por padrão. Para conferir, em purview.microsoft.com › **Auditoria**, uma pesquisa deve funcionar sem a faixa *Iniciar a gravação da atividade*. Se a faixa aparecer, clique nela e aguarde algumas horas.
@@ -287,19 +304,64 @@ Todo texto vindo do Microsoft 365 é gravado como texto, nunca como fórmula, me
   Um alerta que deixa de valer é resolvido; se voltar, é reaberto. Se piorar (ex.: de "perto do limite" para "cheia"), volta a ser novo para o aviso imediato.
 - **E-mails**: pelo SMTP de uma caixa da LAB (`SMTP_*`), sem nenhuma permissão de envio no Microsoft 365 do cliente. Críticos novos saem no fim da coleta em que aparecem, uma vez por abertura; se o envio falhar, a próxima coleta tenta de novo. O resumo semanal lista todos os alertas abertos e leva em anexo a planilha de uso dos usuários (`usuarios-AAAAMMDD.xlsx`, a mesma da tela Usuários, sem filtros); sem coleta de uso, vai sem anexo. O aviso de crítico não leva anexo. Destinatários (até 20 da LAB e 20 do cliente) e o liga/desliga ficam em **Configurações**, só para técnicos. Cada envio fica em `job_runs` (`alerts_email`) e o manual também em `audit_log`.
 
-## 10. Estrutura
+## 10. Detalhes da segurança
+
+- **Coleta diária**, depois das permissões e antes da saúde (os avisos críticos por e-mail incluem os de segurança). Cada parte é independente: falta de permissão ou erro numa parte não impede as outras; se todas falharem, a coleta fica com erro.
+- **Administradores**: atribuições de função no escopo do diretório inteiro. Recomendado de 2 a 4 Administradores globais.
+- **Encaminhamento**: lê as regras da caixa de entrada de cada caixa do relatório de uso. Destino fora dos domínios dos usuários do ambiente é marcado como *externo*. O encaminhamento configurado direto na caixa pelo administrador não aparece pelo Graph (só pelo Exchange Online PowerShell).
+- **Serviços da Microsoft**: incidentes em aberto ou alterados nos últimos 30 dias (até 50) e comunicados dos últimos 30 dias ou com prazo de ação futuro.
+- **Secure Score**: histórico de 90 dias (uma nota por dia) e as 10 ações com mais pontos a ganhar.
+- **Eventos do Exchange e logins**: pesquisa no log de auditoria, como no módulo 2. A primeira carga cobre 30 dias; as seguintes continuam de onde pararam. Exclusões guardam só a quantidade de itens e a pasta, nunca o assunto dos e-mails. `MoveToDeletedItems` (mandar para a lixeira) não entra.
+- **Alertas** (categoria *Segurança*, mesma tabela da saúde):
+
+| Gravidade | Quando |
+|---|---|
+| Crítico | Padrões de segurança desligados; regra ativa encaminhando e-mail para fora |
+| Atenção | 1 ou mais de 4 Administradores globais; permissão em caixa de outra pessoa nos últimos 7 dias; 200 ou mais itens excluídos por um usuário num dia; 10 ou mais falhas de login de uma conta num dia |
+| Informativo | Incidente em aberto num serviço da Microsoft; comunicado com ação exigida nos próximos 30 dias |
+
+## 11. IA nos alertas
+
+A IA explica um alerta, diz por que ele importa e propõe os passos para resolver. **Só lê e sugere**: nada é
+alterado no Microsoft 365 nem no painel. Quem executa é o técnico, pelas telas que já existem.
+
+- **Onde:** botão **Analisar com IA** em cada alerta da tela Saúde (inclui os de Segurança e Contas), para
+  técnicos e gestores. O resultado fica guardado e é reaproveitado até o alerta mudar; **Analisar de novo**
+  força outra análise. O **resumo semanal** por e-mail ganha um bloco "Parecer da IA" com as prioridades da semana.
+- **Chave:** a do próprio cliente (`ANTHROPIC_API_KEY` ou `ANTHROPIC_API_KEY_FILE`), criada no Console da Anthropic.
+  Cada instalação usa a sua, então o gasto de cada cliente fica separado.
+- **Dados enviados:** só o alerta (gravidade, área, título, detalhe e data). Antes do envio, **e-mails, links,
+  nomes das pessoas do ambiente e o nome do cliente viram códigos** (`[conta-1]`, `[pessoa-2]`, `[link-3]`,
+  `[cliente]`); o painel desfaz os códigos na resposta. Endereços IP, números e tipos de alerta seguem como estão.
+  Não vão tokens, certificados, senhas, conteúdo de e-mails nem de arquivos. Convém avisar o cliente e prever o
+  envio ao serviço da Anthropic no contrato (LGPD).
+- **Instruções:** o texto do alerta é tratado como dado, nunca como ordem. A IA só propõe o que existe no
+  Microsoft 365 Business Basic e no Entra gratuito (nada de Entra P1, Defender ou Acesso Condicional).
+- **Custo e limites:** em geral uns centavos de dólar por análise. `AI_DAILY_LIMIT` (padrão 30 por dia) trava o gasto
+  se alguém clicar sem parar; análise já guardada não conta de novo. Cada análise fica no `audit_log`
+  (`ai.analyze_alert`) com quem pediu, o modelo e os tokens, sem o conteúdo.
+- **Falhas:** erro da IA aparece na tela com mensagem curta e não afeta o resto. No resumo semanal, se a IA falhar o
+  e-mail sai normalmente, sem o parecer. Se o modelo recusar por política, a API tenta o modelo substituto no mesmo
+  pedido; se ele também recusar, a tela avisa.
+- **Sem permissão nova no Microsoft 365:** a IA usa só os alertas que o painel já coletou.
+
+## 12. Estrutura
 
 ```
 app/
   core/            config, db, models (tenants, job_runs, audit_log), auth, tenancy, graph_client, mailer (SMTP), units,
                    certificates, scheduler, jobs (base das coletas), exports (planilhas Excel), security (CSRF), audit,
-                   templating, routes, delegated (token do técnico), delegated_graph (Graph em nome dele)
+                   templating, routes, delegated (token do técnico), delegated_graph (Graph em nome dele),
+                   security_graph (leituras da tela Segurança), ai_advisor (IA nos alertas), pseudonym
   modules/
     usage/         collector, reports (parse CSV), models, service, routes, templates
     admin/         configurações do cliente e teste de conexão (service, routes, templates)
     audit/         módulo 2: search (pesquisa no log, usada também pelo módulo 3), collector, paths
                    (biblioteca/Empresa/Ano), models, service, routes, templates
     health/        saúde do ambiente: collector, reports (parse CSV), rules (alertas), notify (e-mails), models,
+                   service, routes, templates
+    advisor/       IA nos alertas: service (limite, cache, pseudonimização), routes, models, templates
+    security/      segurança: collector, events (eventos do Exchange e logins), rules (alertas), models,
                    service, routes, templates
     permissions/   módulo 3: collector (membros e eventos), parsing (auditData), state (bibliotecas e exceções),
                    sector_groups (escolha em Configurações), models, service, routes, actions, folders e

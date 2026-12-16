@@ -26,6 +26,7 @@
       {{ nav("/audit", "Arquivos", path.startswith("/audit")) }}
       {{ nav("/permissions", "Permissões", path.startswith("/permissions")) }}
       {{ nav("/health", "Saúde", path.startswith("/health")) }}
+      {{ nav("/security", "Segurança", path.startswith("/security")) }}
       {% if principal.role == 'lab_staff' %}{{ nav("/admin", "Configurações", path.startswith("/admin")) }}{% endif %}
     </nav>
     <form method="post" action="/auth/logout" class="who">

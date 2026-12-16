@@ -130,11 +130,76 @@ from app.core.graph_client import (  # noqa: E402
     Report,
     SkuInfo,
 )
+from app.core.security_graph import (  # noqa: E402
+    ControlProfile,
+    InboxRule,
+    RoleAssignment,
+    SecureScorePoint,
+    ServiceIssue,
+    ServiceMessage,
+    ServiceStatus,
+)
 
 DEFAULT_SKUS = [SkuInfo("3b555118-da6a-4418-894f-7df1e2096870", "O365_BUSINESS_ESSENTIALS", 30, 28, 0, 0,
                         "Enabled", "User"),
                 SkuInfo("f30db892-07e9-47e9-837c-80727f46fd3d", "FLOW_FREE", 10000, 3, 0, 0, "Enabled", "User")]
 ALL_ROLES = {"Reports.Read.All", "LicenseAssignment.Read.All"}
+SECURITY_ROLES = {"RoleManagement.Read.Directory", "Policy.Read.All", "MailboxSettings.Read", "ServiceHealth.Read.All",
+                  "ServiceMessage.Read.All", "SecurityEvents.Read.All", "AuditLogsQuery-Exchange.Read.All",
+                  "AuditLogsQuery-Entra.Read.All"}
+
+
+@dataclass
+class FakeSecurityGraph:
+    """Respostas simuladas das leituras de segurança. Um item Exception em `errors` faz a parte falhar."""
+
+    assignments: list[RoleAssignment] = field(default_factory=list)
+    defaults_enabled: bool | None = True
+    inbox_rules: dict[str, list[InboxRule] | None] = field(default_factory=dict)
+    health: list[ServiceStatus] = field(default_factory=list)
+    issues: list[ServiceIssue] = field(default_factory=list)
+    messages: list[ServiceMessage] = field(default_factory=list)
+    scores: list[SecureScorePoint] = field(default_factory=list)
+    profiles: list[ControlProfile] = field(default_factory=list)
+    errors: dict[str, Exception] = field(default_factory=dict)
+    rules_asked: list[str] = field(default_factory=list)
+
+    def _check(self, part: str) -> None:
+        if part in self.errors:
+            raise self.errors[part]
+
+    async def list_role_assignments(self) -> list[RoleAssignment]:
+        self._check("admins")
+        return list(self.assignments)
+
+    async def security_defaults_enabled(self) -> bool | None:
+        self._check("defaults")
+        return self.defaults_enabled
+
+    async def list_inbox_rules(self, upn: str) -> list[InboxRule] | None:
+        self._check("forwarding")
+        self.rules_asked.append(upn)
+        return self.inbox_rules.get(upn, [])
+
+    async def list_service_health(self) -> list[ServiceStatus]:
+        self._check("service_health")
+        return list(self.health)
+
+    async def list_service_issues(self) -> list[ServiceIssue]:
+        self._check("service_health")
+        return list(self.issues)
+
+    async def list_service_messages(self) -> list[ServiceMessage]:
+        self._check("messages")
+        return list(self.messages)
+
+    async def list_secure_scores(self) -> list[SecureScorePoint]:
+        self._check("secure_score")
+        return list(self.scores)
+
+    async def list_control_profiles(self) -> list[ControlProfile]:
+        self._check("secure_score")
+        return list(self.profiles)
 
 
 class FakeGateway:
@@ -143,8 +208,10 @@ class FakeGateway:
                  directory: list[DirectoryUser] | None = None, directory_error: Exception | None = None,
                  audit_statuses: list[str] | None = None, audit_records: list[AuditRecord] | None = None,
                  audit_error: Exception | None = None, groups: list[DirectoryGroup] | None = None,
-                 members: dict[str, list[GroupMember] | Exception] | None = None) -> None:
+                 members: dict[str, list[GroupMember] | Exception] | None = None,
+                 security: FakeSecurityGraph | None = None) -> None:
         self.reports = reports or {}
+        self.security = security or FakeSecurityGraph()
         self.skus = DEFAULT_SKUS if skus is None else skus
         self.error = error
         self.roles = ALL_ROLES if roles is None else roles
@@ -386,3 +453,35 @@ class FakeMailer:
         if self.error:
             raise self.error
         self.sent.append(mail)
+
+
+class FakeAiBackend:
+    """Guarda os pedidos e devolve uma análise pronta. error simula falha da IA.
+
+    A resposta repete o primeiro código [conta-N] que encontrar no pedido, como a IA real faria.
+    """
+
+    def __init__(self, error: Exception | None = None, data: dict | None = None) -> None:
+        self.error = error
+        self.data = data
+        self.calls: list[dict] = []
+
+    async def complete(self, *, system, user, schema, max_tokens):  # type: ignore[no-untyped-def]
+        import re
+
+        from app.core.ai_advisor import AiResult
+
+        self.calls.append({"system": system, "user": user, "schema": schema, "max_tokens": max_tokens})
+        if self.error:
+            raise self.error
+        code = (re.search(r"\[conta-\d+\]", user) or re.search(r"\[cliente\]", user))
+        who = code.group(0) if code else "a conta"
+        if self.data is not None:
+            data = self.data
+        elif "steps" in schema["properties"]:
+            data = {"summary": f"Revise {who}.", "why_it_matters": "Risco de acesso indevido.",
+                    "steps": [f"Abra o centro de administração e confira {who}.", "Confirme com o gestor."],
+                    "caution": "Não apague nada antes de confirmar."}
+        else:
+            data = {"overview": f"Atenção a {who} nesta semana.", "priorities": [f"Resolver {who} primeiro."]}
+        return AiResult(data, "claude-opus-5-5", 1200, 350)

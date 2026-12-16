@@ -30,13 +30,17 @@ class JobScheduler:
                  audit_collector: TenantCollector | None = None,
                  permissions_collector: TenantCollector | None = None,
                  health_collector: TenantCollector | None = None,
-                 digest_sender: DigestSender | None = None) -> None:
+                 digest_sender: DigestSender | None = None,
+                 security_collector: TenantCollector | None = None) -> None:
         self._settings = settings
         self._collectors: dict[str, TenantCollector] = {"usage": usage_collector}
         if audit_collector is not None:
             self._collectors["audit"] = audit_collector
         if permissions_collector is not None:
             self._collectors["permissions"] = permissions_collector
+        if security_collector is not None:
+            # Antes da saúde: o aviso imediato de críticos (no fim da saúde) já inclui os de segurança
+            self._collectors["security"] = security_collector
         if health_collector is not None:
             # Por último: os alertas usam as licenças e os usuários que a coleta de uso acabou de gravar
             self._collectors["health"] = health_collector
@@ -80,7 +84,7 @@ class JobScheduler:
             self._scheduler.shutdown(wait=False)
 
     def collect_now(self, tenant_id: int, triggered_by: str, kind: str = "usage") -> bool:
-        """Dispara a coleta (usage, audit, permissions ou health) de um cliente em segundo plano. False se já estiver em andamento."""
+        """Dispara a coleta (usage, audit, permissions, security ou health) de um cliente em segundo plano. False se já estiver em andamento."""
         collector = self._collectors[kind]
         # Reserva no ato: dois cliques seguidos não disparam duas coletas
         if not collector.reserve(tenant_id):

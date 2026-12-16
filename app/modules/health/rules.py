@@ -45,6 +45,8 @@ SHAREPOINT_SKUS = frozenset({
     "SHAREPOINTENTERPRISE",
 })
 MAX_KEY_LENGTH = 400  # health_alerts.key
+# Categorias desta coleta. A segurança sincroniza as dela à parte (app/modules/security/rules.py).
+HEALTH_CATEGORIES = frozenset({"armazenamento", "licencas", "contas"})
 
 
 @dataclass(frozen=True)
@@ -207,8 +209,11 @@ class SyncResult:
     open_total: int
 
 
-def sync_alerts(db: Session, tenant_id: int, specs: list[AlertSpec], now: datetime) -> SyncResult:
-    existing = {a.key: a for a in db.scalars(select(HealthAlert).where(HealthAlert.tenant_id == tenant_id))}
+def sync_alerts(db: Session, tenant_id: int, specs: list[AlertSpec], now: datetime,
+                categories: frozenset[str] = HEALTH_CATEGORIES) -> SyncResult:
+    """Abre, atualiza e resolve os alertas das categorias informadas; as demais ficam como estão."""
+    existing = {a.key: a for a in db.scalars(select(HealthAlert).where(HealthAlert.tenant_id == tenant_id,
+                                                                       HealthAlert.category.in_(categories)))}
     current = {s.key: s for s in specs}
     opened = resolved = 0
     for key, spec in current.items():

@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import Response
 
+from app.modules.health import summary as environment
 from app.core import audit
 from app.core.auth import Principal
 from app.core.db import Database
@@ -41,7 +42,8 @@ MANUAL_COLLECTION_COOLDOWN = timedelta(minutes=15)
 def overview(request: Request, ctx: TenantContext = Depends(get_tenant_context),
              db: Session = Depends(get_db)) -> Response:
     data = service.overview(db, ctx.tenant_id, ctx.inactive_days)
-    return render(request, "usage/overview.html", _base(ctx) | {"data": data})
+    env = environment.summary(db, ctx.tenant_id)
+    return render(request, "usage/overview.html", _base(ctx) | {"data": data, "env": env})
 
 
 @router.post("/usage/collect", dependencies=[Depends(verify_csrf)])

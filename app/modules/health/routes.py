@@ -24,7 +24,8 @@ router = APIRouter(prefix="/health")
 STATUS_URL = "/health/collect/status"
 # Gestores: intervalo mínimo entre coletas manuais (evita throttling no ambiente do cliente)
 MANUAL_COLLECTION_COOLDOWN = timedelta(minutes=15)
-CATEGORY_LABELS = {"armazenamento": "Armazenamento", "licencas": "Licenças", "contas": "Contas"}
+CATEGORY_LABELS = {"armazenamento": "Armazenamento", "licencas": "Licenças", "contas": "Contas",
+                   "seguranca": "Segurança"}
 
 
 @router.get("")
@@ -33,7 +34,7 @@ def health_page(request: Request, ctx: TenantContext = Depends(get_tenant_contex
     return render(request, "health/overview.html", {
         "ctx": ctx, "data": service.page(db, ctx.tenant_id), "severity_labels": SEVERITY_LABELS,
         "category_labels": CATEGORY_LABELS, "status_url": STATUS_URL,
-        "old_password_days": service.OLD_PASSWORD_DAYS,
+        "old_password_days": service.OLD_PASSWORD_DAYS, "ai_enabled": request.app.state.advisor.configured,
     })
 
 

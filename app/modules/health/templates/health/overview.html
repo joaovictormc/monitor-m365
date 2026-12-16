@@ -82,7 +82,14 @@
     <tbody>
     {% for a in data.alerts %}
       <tr><td><span class="pill sev-{{ a.severity }}">{{ severity_labels[a.severity] }}</span></td>
-        <td><strong>{{ a.title }}</strong><br><span class="muted small">{{ a.detail }}</span></td>
+        <td><strong>{{ a.title }}</strong><br><span class="muted small">{{ a.detail }}</span>
+          {% if ai_enabled %}
+          <div class="ai-action"><button class="btn ghost small" type="button" hx-post="/ai/alerts/{{ a.id }}"
+            hx-target="#ai-{{ a.id }}" hx-swap="innerHTML" hx-disabled-elt="this"
+            hx-indicator="#ai-wait-{{ a.id }}">Analisar com IA</button>
+            <span id="ai-wait-{{ a.id }}" class="ai-wait htmx-indicator">Analisando… pode levar até um minuto.</span></div>
+          <div id="ai-{{ a.id }}" class="ai-slot" aria-live="polite"></div>
+          {% endif %}</td>
         <td>{{ category_labels.get(a.category, a.category) }}</td>
         <td>{{ a.first_seen_at | date_br }}</td></tr>
     {% endfor %}

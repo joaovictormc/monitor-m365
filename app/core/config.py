@@ -73,8 +73,18 @@ class Settings(BaseSettings):
         "mon", alias="ALERTS_DIGEST_WEEKDAY")
     alerts_digest_hour: int = Field(8, alias="ALERTS_DIGEST_HOUR", ge=0, le=23)
 
+    # IA que explica alertas e propõe soluções (opcional). A chave é do próprio cliente; os dados vão
+    # pseudonimizados (e-mails, nomes e endereços viram códigos). Sem chave, o painel não mostra o botão.
+    anthropic_api_key: SecretStr | None = Field(None, alias="ANTHROPIC_API_KEY")
+    anthropic_api_key_file: str | None = Field(None, alias="ANTHROPIC_API_KEY_FILE")
+    ai_model: str = Field("claude-opus-5-5", alias="AI_MODEL", min_length=3, max_length=100)
+    # Análises por dia (alertas e resumo semanal); limita o gasto se alguém clicar sem parar
+    ai_daily_limit: int = Field(30, alias="AI_DAILY_LIMIT", ge=1, le=1000)
+    # Parecer da IA dentro do resumo semanal por e-mail
+    ai_digest_enabled: bool = Field(True, alias="AI_DIGEST_ENABLED")
+
     @field_validator("smtp_host", "smtp_username", "smtp_password", "smtp_password_file", "smtp_from",
-                     mode="before")
+                     "anthropic_api_key", "anthropic_api_key_file", mode="before")
     @classmethod
     def _blank_is_none(cls, value: object) -> object:
         # Linhas vazias do .env (SMTP_PASSWORD=) contam como "não informado"
@@ -97,6 +107,8 @@ class Settings(BaseSettings):
             raise ValueError("SMTP_HOST exige SMTP_FROM (remetente dos alertas)")
         if self.smtp_password and self.smtp_password_file:
             raise ValueError("Use SMTP_PASSWORD ou SMTP_PASSWORD_FILE, não os dois")
+        if self.anthropic_api_key and self.anthropic_api_key_file:
+            raise ValueError("Use ANTHROPIC_API_KEY ou ANTHROPIC_API_KEY_FILE, não os dois")
         if (self.smtp_security == "none" and self.smtp_username
                 and (self.smtp_host or "").lower() not in ("localhost", "127.0.0.1", "::1")):
             raise ValueError("SMTP_SECURITY=none enviaria a senha sem criptografia: use starttls ou ssl")
@@ -105,6 +117,10 @@ class Settings(BaseSettings):
     @property
     def smtp_configured(self) -> bool:
         return bool(self.smtp_host)
+
+    @property
+    def ai_configured(self) -> bool:
+        return bool(self.anthropic_api_key or self.anthropic_api_key_file)
 
     @property
     def redirect_uri(self) -> str:

@@ -31,6 +31,7 @@ os.environ.update(
         "SCHEDULER_ENABLED": "false",
         "COOKIE_SECURE": "false",
         "APP_BASE_URL": "http://testserver",
+        "ANTHROPIC_API_KEY": "sk-ant-test-not-real",
     }
 )
 
@@ -84,7 +85,14 @@ from app.core.tenancy import ensure_tenant  # noqa: E402
 from app.main import create_app  # noqa: E402
 from app.modules.health.collector import HealthCollector  # noqa: E402
 from app.modules.usage.collector import UsageCollector  # noqa: E402
-from tests.fakes import FakeDelegatedFactory, FakeFactory, FakeGateway, FakeMailer, FakeOidc  # noqa: E402
+from tests.fakes import (  # noqa: E402
+    FakeAiBackend,
+    FakeDelegatedFactory,
+    FakeFactory,
+    FakeGateway,
+    FakeMailer,
+    FakeOidc,
+)
 from tests.report_fixtures import BARBOZA_USERS, OTHER_CLIENT_USERS, build_reports  # noqa: E402
 
 def xlsx_rows(content: bytes) -> list[list[object]]:
@@ -122,6 +130,7 @@ class Web:
     tenant_b: int
     delegated: FakeDelegatedFactory = field(default_factory=FakeDelegatedFactory)
     mailer: FakeMailer = field(default_factory=FakeMailer)
+    ai: FakeAiBackend = field(default_factory=FakeAiBackend)
     last_claims: dict = field(default_factory=dict)
 
     def login(self, tid: str, groups: list[str] | None = None, *, name: str = "Pessoa", **extra: object):
@@ -181,7 +190,8 @@ def web(settings: Settings, database: Database) -> Iterator[Web]:
     asyncio.run(HealthCollector(database, factory).collect_all())
     delegated = FakeDelegatedFactory()
     mailer = FakeMailer()
+    ai = FakeAiBackend()
     app = create_app(settings, database=database, graph_factory=factory, oidc=oidc,  # type: ignore[arg-type]
-                     delegated_graph=delegated, mailer=mailer)  # type: ignore[arg-type]
+                     delegated_graph=delegated, mailer=mailer, ai_backend=ai)  # type: ignore[arg-type]
     with TestClient(app, base_url="http://testserver") as client:
-        yield Web(client, database, factory, oidc, tenant_a, tenant_b, delegated, mailer)
+        yield Web(client, database, factory, oidc, tenant_a, tenant_b, delegated, mailer, ai)

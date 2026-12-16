@@ -1,0 +1,227 @@
+{% extends "base.html" %}
+{% block title %}Segurança{% endblock %}
+{% macro part_note(key) -%}
+{%- set p = data.parts | selectattr('key', 'equalto', key) | first -%}
+{%- if not p.ok -%}
+<p class="muted small">{% if p.status.startswith('sem permissão') %}Sem a permissão <span class="mono">{{ p.permission }}</span> no registro do app.{% elif p.status == 'sem coleta' %}Sem coleta. Clique em "Coletar agora".{% else %}Falhou na última coleta: {{ p.status[6:] }}{% endif %}</p>
+{%- endif -%}
+{%- endmacro %}
+{% macro sign_in_rows(rows) -%}
+{% for s in rows %}
+      <tr><td class="mono small">{{ s.upn }}</td><td class="num">{{ s.successes }}</td>
+        <td class="num">{% if s.failures %}<strong>{{ s.failures }}</strong>{% else %}0{% endif %}</td>
+        <td class="nowrap">{{ s.last_success | date_br if s.last_success else "—" }}</td><td class="num">{{ s.ips }}</td></tr>
+{% endfor %}
+{%- endmacro %}
+{% block content %}
+<section class="page-head">
+  <div>
+    <h1>Segurança</h1>
+    <p class="muted">Administradores, MFA, encaminhamento de e-mail, serviços da Microsoft, Secure Score e logins.
+      Coleta diária, junto com as demais.</p>
+  </div>
+  <div class="collect">
+    <button class="btn" hx-post="/security/collect" hx-target="#collect-status" hx-swap="innerHTML">Coletar agora</button>
+    <div id="collect-status">{% with job=data.last_job, running=false, started=false %}{% include "usage/_collect_status.html" %}{% endwith %}</div>
+  </div>
+</section>
+
+<section class="kpis">
+  <article class="kpi kpi-lead">
+    <span class="kpi-label">Padrões de segurança</span>
+    {% if data.snapshot and data.snapshot.security_defaults is not none %}
+    <span class="kpi-value kpi-word">{{ "Ligados" if data.snapshot.security_defaults else "Desligados" }}</span>
+    <span class="kpi-note">{{ "MFA exigido de todos" if data.snapshot.security_defaults else "MFA não é exigido" }}</span>
+    {% else %}<span class="kpi-value">—</span><span class="kpi-note">sem dados</span>{% endif %}
+  </article>
+  <article class="kpi">
+    <span class="kpi-label">Secure Score</span>
+    {% if data.score %}
+    <span class="kpi-value">{{ data.score.ratio | pct }}</span>
+    <span class="kpi-note">{{ "%.0f" | format(data.score.current) }} de {{ "%.0f" | format(data.score.maximum) }} pontos</span>
+    {% else %}<span class="kpi-value">—</span><span class="kpi-note">sem dados</span>{% endif %}
+  </article>
+  <article class="kpi">
+    <span class="kpi-label">Administradores globais</span>
+    <span class="kpi-value">{{ data.global_admins if data.global_admins is not none else "—" }}</span>
+    <span class="kpi-note">recomendado: {{ min_admins }} a {{ max_admins }}</span>
+  </article>
+  <article class="kpi">
+    <span class="kpi-label">Encaminhamento para fora</span>
+    <span class="kpi-value">{{ data.external_forwarding | length if data.snapshot and data.snapshot.forwarding is not none else "—" }}</span>
+    <span class="kpi-note">regras de caixa</span>
+  </article>
+</section>
+
+<div class="split">
+<section class="panel">
+  <h2>Administradores</h2>
+  {{ part_note('admins') }}
+  {% if data.admins %}
+  <div class="table-wrap">
+  <table class="data compact">
+    <thead><tr><th>Conta</th><th>Funções</th></tr></thead>
+    <tbody>
+    {% for a in data.admins %}
+      <tr><td>{% if a.is_global %}<span class="pill sev-warning">Global</span> {% endif %}{{ a.name }}
+        {% if a.upn %}<br><span class="mono small">{{ a.upn }}</span>{% endif %}</td>
+        <td class="small">{{ a.roles | join(", ") }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% elif data.parts[0].ok %}<p class="muted">Nenhuma função administrativa atribuída.</p>{% endif %}
+</section>
+
+<section class="panel">
+  <h2>Encaminhamento de e-mail</h2>
+  <p class="muted small">Regras de caixa de entrada que encaminham ou redirecionam mensagens. O encaminhamento
+    configurado direto na caixa (pelo administrador) não aparece pelo Graph.</p>
+  {{ part_note('forwarding') }}
+  {% if data.forwarding %}
+  <div class="table-wrap">
+  <table class="data compact">
+    <thead><tr><th>Caixa</th><th>Regra</th><th>Destino</th></tr></thead>
+    <tbody>
+    {% for f in data.forwarding %}
+      <tr><td class="mono small">{{ f.user }}</td>
+        <td>{{ f.rule }}{% if not f.enabled %} <span class="muted small">(desligada)</span>{% endif %}</td>
+        <td class="small">{% for t in f.targets %}{% if t in f.external %}<span class="pill sev-critical">externo</span> {% endif %}{{ t }}{% if not loop.last %}<br>{% endif %}{% endfor %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% elif data.parts[2].ok %}<p class="muted">Nenhuma regra de encaminhamento.</p>{% endif %}
+</section>
+</div>
+
+<section class="panel">
+  <h2>Serviços da Microsoft</h2>
+  {{ part_note('service_health') }}
+  {% if data.parts[3].ok %}
+  {% if data.services_down %}
+  <p>{% for s in data.services_down %}<span class="pill sev-warning">{{ s.service }}: {{ status_labels.get(s.status, s.status) }}</span> {% endfor %}</p>
+  {% else %}<p class="muted">Todos os serviços assinados operando normalmente.</p>{% endif %}
+  {% endif %}
+  {% if data.issues %}
+  <div class="table-wrap">
+  <table class="data compact">
+    <thead><tr><th>Serviço</th><th>Problema</th><th>Situação</th><th>Atualizado</th></tr></thead>
+    <tbody>
+    {% for i in data.issues %}
+      <tr><td>{{ i.service }}</td>
+        <td><strong>{{ i.title }}</strong>{% if i.impact %}<br><span class="muted small">{{ i.impact }}</span>{% endif %}</td>
+        <td>{% if i.is_resolved %}<span class="pill">resolvido</span>{% else %}<span class="pill sev-warning">{{ status_labels.get(i.status, i.status) }}</span>{% endif %}</td>
+        <td class="nowrap">{{ i.last_modified | iso_br }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+  <h3>Comunicados (últimos 30 dias)</h3>
+  {{ part_note('messages') }}
+  {% if data.messages %}
+  <div class="table-wrap">
+  <table class="data compact">
+    <thead><tr><th>Comunicado</th><th>Serviços</th><th>Ação até</th></tr></thead>
+    <tbody>
+    {% for m in data.messages %}
+      <tr><td>{% if m.is_major_change %}<span class="pill sev-warning">mudança importante</span> {% endif %}{{ m.title }}</td>
+        <td class="small">{{ m.services | join(", ") }}</td>
+        <td class="nowrap">{{ m.action_required_by | iso_br }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% elif data.parts[4].ok %}<p class="muted">Nenhum comunicado recente.</p>{% endif %}
+</section>
+
+<section class="panel">
+  <h2>Secure Score: ações recomendadas</h2>
+  {{ part_note('secure_score') }}
+  {% if data.score and data.score.average_all is not none %}
+  <p class="muted small">Média de todos os ambientes: {{ "%.0f" | format(data.score.average_all) }} pontos.</p>
+  {% endif %}
+  {% if data.score_actions %}
+  <div class="table-wrap">
+  <table class="data compact">
+    <thead><tr><th>Ação</th><th class="num">Pontos a ganhar</th><th>Impacto no usuário</th></tr></thead>
+    <tbody>
+    {% for a in data.score_actions %}
+      <tr><td>{% if a.action_url %}<a href="{{ a.action_url }}" target="_blank" rel="noopener noreferrer">{{ a.title }}</a>{% else %}{{ a.title }}{% endif %}</td>
+        <td class="num">{{ "%.0f" | format(a.gap) }}</td><td>{{ impact_labels.get((a.user_impact or "") | lower, a.user_impact or "—") }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% elif data.parts[5].ok %}<p class="muted">Nenhuma ação pendente.</p>{% endif %}
+</section>
+
+<section class="panel">
+  <h2>Logins (últimos 30 dias)</h2>
+  <p class="muted small">Pelo log de auditoria do Purview, sem Entra ID P1. O país não é informado: só o IP.</p>
+  {{ part_note('signins') }}
+  {% if data.sign_ins %}
+  <div class="table-wrap">
+  <table class="data compact">
+    <thead><tr><th>Conta</th><th class="num">Com sucesso</th><th class="num">Com falha</th><th>Último login</th><th class="num">IPs</th></tr></thead>
+    <tbody>{{ sign_in_rows(data.sign_ins[:top_rows]) }}</tbody>
+  </table>
+  </div>
+  {% if data.sign_ins | length > top_rows %}
+  <details class="more">
+    <summary>Ver as outras {{ data.sign_ins | length - top_rows }} contas</summary>
+    <div class="table-wrap"><table class="data compact"><tbody>{{ sign_in_rows(data.sign_ins[top_rows:]) }}</tbody></table></div>
+  </details>
+  {% endif %}
+  {% if data.failures %}
+  <details class="more">
+    <summary>Ver as últimas {{ data.failures | length }} falhas</summary>
+    <div class="table-wrap"><table class="data compact">
+      <thead><tr><th>Quando</th><th>Conta</th><th>IP</th><th>Código</th></tr></thead>
+      <tbody>{% for f in data.failures %}<tr><td class="nowrap">{{ f.occurred_at | date_br }}</td><td class="mono small">{{ f.user_upn or "—" }}</td>
+        <td class="mono small">{{ f.client_ip or "—" }}</td><td class="mono small">{{ f.error_code or "—" }}</td></tr>{% endfor %}</tbody>
+    </table></div>
+  </details>
+  {% endif %}
+  {% elif data.parts[7].ok %}<p class="muted">Nenhum login no período.</p>{% endif %}
+</section>
+
+<section class="panel">
+  <h2>Eventos do Exchange (últimos 30 dias)</h2>
+  <p class="muted small">Regras de caixa, acesso de uma pessoa à caixa de outra e exclusões definitivas.
+    O assunto dos e-mails excluídos não é guardado.</p>
+  {{ part_note('exchange') }}
+  {% if data.exchange %}
+  <div class="table-wrap">
+  <table class="data compact">
+    <thead><tr><th>Quando</th><th>Ação</th><th>Quem</th><th>Detalhe</th></tr></thead>
+    <tbody>
+    {% for e in data.exchange %}
+      <tr><td class="nowrap">{{ e.occurred_at | date_br }}</td><td>{{ operation_labels.get(e.operation, e.operation) }}</td>
+        <td class="mono small">{{ e.user_upn or "—" }}</td>
+        <td class="small">{{ e.target or "—" }}{% if e.item_count > 1 %} · {{ e.item_count }} itens{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% elif data.parts[6].ok %}<p class="muted">Nenhum evento no período.</p>{% endif %}
+</section>
+
+{% if ctx.principal.is_lab_staff %}
+<section class="panel">
+  <h2>Permissões desta tela</h2>
+  <div class="table-wrap">
+  <table class="data compact">
+    <thead><tr><th>Parte</th><th>Permissão (aplicativo)</th><th>Situação</th></tr></thead>
+    <tbody>
+    {% for p in data.parts %}
+      <tr><td>{{ p.label }}</td><td class="mono small">{{ p.permission }}</td>
+        <td>{% if p.ok %}<span class="status status-success">ok</span>{% else %}<span class="small">{{ p.status }}</span>{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

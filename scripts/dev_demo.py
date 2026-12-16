@@ -42,6 +42,7 @@ def _configure_env(port: int) -> None:
         "CERT_SOURCE": "file", "CERT_PATH": "unused-in-demo.pem",
         "SCHEDULER_ENABLED": "false", "COOKIE_SECURE": "false",
         "APP_BASE_URL": f"http://127.0.0.1:{port}",
+        "ANTHROPIC_API_KEY": "demo-not-real",  # liga o botão da IA; a resposta vem de um fake local
     })
 
 
@@ -127,7 +128,7 @@ def _permission_records(now: datetime) -> list:
 
 def _gateway(users: list[tuple], now: datetime):  # type: ignore[no-untyped-def]
     from app.core.graph_client import DirectoryGroup, GroupMember
-    from tests.fakes import ALL_ROLES, FakeGateway
+    from tests.fakes import ALL_ROLES, SECURITY_ROLES, FakeGateway
     from tests.report_fixtures import FakeUser, build_reports
 
     rng = random.Random(7)
@@ -147,11 +148,87 @@ def _gateway(users: list[tuple], now: datetime):  # type: ignore[no-untyped-def]
                for g in groups}
     return FakeGateway(
         build_reports(fake_users, refresh_date=(now.date() - timedelta(days=2)).isoformat()),
-        roles=ALL_ROLES | {"User.Read.All", "AuditLogsQuery-SharePoint.Read.All", "GroupMember.Read.All"},
+        roles=ALL_ROLES | SECURITY_ROLES | {"User.Read.All", "AuditLogsQuery-SharePoint.Read.All",
+                                            "GroupMember.Read.All"},
         directory=_directory(users, now),
-        audit_records=_file_records(rng, users, now) + _permission_records(now),
-        groups=groups, members=members,
+        audit_records=_file_records(rng, users, now) + _permission_records(now) + _security_records(rng, users, now),
+        groups=groups, members=members, security=_security(users, now),
     ), groups
+
+
+def _security(users: list[tuple], now: datetime):  # type: ignore[no-untyped-def]
+    """Segurança: 1 admin global, padrões desligados, uma regra encaminhando para fora e um incidente."""
+    from app.core.security_graph import (
+        GLOBAL_ADMIN_TEMPLATE_ID,
+        ControlProfile,
+        InboxRule,
+        RoleAssignment,
+        SecureScorePoint,
+        ServiceIssue,
+        ServiceMessage,
+        ServiceStatus,
+    )
+    from tests.fakes import FakeSecurityGraph
+
+    exchange_admin = "29232cdf-9323-42fd-ade2-1d097af3e4de"
+    owner, second = users[0], users[3]
+    profiles = [("MFARegistrationV2", "Exigir MFA de todos os usuários", 9, "Moderate"),
+                ("BlockLegacyAuthentication", "Bloquear autenticação legada", 8, "Low"),
+                ("AdminMFAV2", "Exigir MFA para funções administrativas", 10, "Low"),
+                ("SelfServicePasswordReset", "Habilitar redefinição de senha pelo usuário", 1, "Low"),
+                ("mailboxAuditingEnabled", "Auditoria de caixa ligada", 5, "Low")]
+    return FakeSecurityGraph(
+        assignments=[RoleAssignment(GLOBAL_ADMIN_TEMPLATE_ID, "Global Administrator", "adm", "Administrador LAB",
+                                    "admin@barboza.com.br", "user"),
+                     RoleAssignment(exchange_admin, "Exchange Administrator", second[7], second[1], second[0], "user")],
+        defaults_enabled=False,
+        inbox_rules={owner[0]: [InboxRule("Cópia para o pessoal", True, ("marta.pessoal@gmail.com",)),
+                                InboxRule("Fiscal para a equipe", True, (users[1][0],))]},
+        health=[ServiceStatus("Exchange Online", "serviceDegradation"), ServiceStatus("Microsoft Teams",
+                                                                                     "serviceOperational"),
+                ServiceStatus("SharePoint Online", "serviceOperational")],
+        issues=[ServiceIssue("EX912345", "Exchange Online", "Atraso na entrega de e-mails externos", "incident",
+                             "serviceDegradation", False, now - timedelta(hours=5), now - timedelta(hours=1),
+                             "Usuários podem notar atraso de até 30 minutos no recebimento de e-mails externos.")],
+        messages=[ServiceMessage("MC700001", "O Outlook clássico deixa de aceitar autenticação básica", "planForChange",
+                                 "high", ("Exchange Online",), True, now + timedelta(days=20),
+                                 now - timedelta(days=4), now - timedelta(days=2)),
+                  ServiceMessage("MC700002", "Novidades no Teams: salas de reunião", "stayInformed", "normal",
+                                 ("Microsoft Teams",), False, None, now - timedelta(days=9), now - timedelta(days=8))],
+        scores=[SecureScorePoint(now - timedelta(days=d), 31 + (30 - d) * 0.2, 98, 46.3,
+                                 {"AdminMFAV2": 0, "mailboxAuditingEnabled": 5}) for d in range(30)],
+        profiles=[ControlProfile(cid, title, score, rank, "https://security.microsoft.com/securescore", impact,
+                                 "Low", "AzureAD", False) for rank, (cid, title, score, impact) in enumerate(profiles)],
+    )
+
+
+def _security_records(rng: random.Random, users: list[tuple], now: datetime) -> list:
+    """Logins (com falhas em sequência de uma conta) e eventos do Exchange."""
+    from app.core.graph_client import AuditRecord
+
+    records = []
+    for i, u in enumerate(users[:20]):
+        for k in range(rng.randint(3, 25)):
+            moment = now - timedelta(days=rng.uniform(0, 29))
+            records.append(AuditRecord(f"si-{i}-{k}", moment, "UserLoggedIn", u[0], f"177.10.{i}.{k % 4}", None,
+                                       {"ExtendedProperties": [{"Name": "UserAgent", "Value": "Mozilla/5.0"}]}))
+    target = users[6][0]
+    for k in range(14):
+        records.append(AuditRecord(f"sf-{k}", now - timedelta(days=1, minutes=k * 7), "UserLoginFailed", target,
+                                   "45.155.205.12", None, {"LogonError": "InvalidUserNameOrPassword"}))
+    owner = users[0][0]
+    records += [
+        AuditRecord("ex-1", now - timedelta(days=3), "New-InboxRule", owner, "177.10.0.1", None,
+                    {"Parameters": [{"Name": "Name", "Value": "Cópia para o pessoal"},
+                                    {"Name": "ForwardTo", "Value": "marta.pessoal@gmail.com"}]}),
+        AuditRecord("ex-2", now - timedelta(days=2), "Add-MailboxPermission", "admin@barboza.com.br", None, None,
+                    {"Parameters": [{"Name": "Identity", "Value": "financeiro@barboza.com.br"},
+                                    {"Name": "User", "Value": users[2][0]},
+                                    {"Name": "AccessRights", "Value": "FullAccess"}]}),
+        AuditRecord("ex-3", now - timedelta(days=6), "HardDelete", users[4][0], None, None,
+                    {"AffectedItems": [{}] * 37, "Folder": {"Path": "\\Itens Excluídos"}}),
+    ]
+    return records
 
 
 def _directory(users: list[tuple], now: datetime) -> list:
@@ -242,6 +319,7 @@ def _seed_database(gateway, groups) -> None:  # type: ignore[no-untyped-def]
     from app.core.tenancy import ensure_tenant
     from app.modules.audit.collector import AuditCollector
     from app.modules.health.collector import HealthCollector
+    from app.modules.security.collector import SecurityCollector
     from app.modules.permissions.collector import PermissionsCollector
     from app.modules.permissions.models import SectorGroup
     from app.modules.usage.collector import UsageCollector
@@ -271,7 +349,8 @@ def _seed_database(gateway, groups) -> None:  # type: ignore[no-untyped-def]
 
     factory = FakeFactory({TENANT: gateway})
     for collector in (UsageCollector(database, factory), AuditCollector(database, factory, sleep=no_sleep),
-                      PermissionsCollector(database, factory, sleep=no_sleep), HealthCollector(database, factory)):
+                      PermissionsCollector(database, factory, sleep=no_sleep),
+                      SecurityCollector(database, factory, sleep=no_sleep, poll_start=0), HealthCollector(database, factory)):
         asyncio.run(collector.collect_all(trigger="manual"))
     database.engine.dispose()
 
@@ -288,7 +367,7 @@ def main() -> int:
     from app.core.config import get_settings
     from app.core.db import Database
     from app.main import create_app
-    from tests.fakes import FakeFactory, FakeMailer
+    from tests.fakes import FakeAiBackend, FakeFactory, FakeMailer
 
     now = datetime.now(UTC)
     users = _users(random.Random(42), now.date() - timedelta(days=2))
@@ -298,7 +377,8 @@ def main() -> int:
     oidc = DemoOidc()
     app = create_app(get_settings(), database=Database(get_settings().database_url),
                      graph_factory=FakeFactory({TENANT: gateway}), oidc=oidc,  # type: ignore[arg-type]
-                     delegated_graph=_delegated(), mailer=FakeMailer())  # e-mails ficam na memória
+                     delegated_graph=_delegated(), mailer=FakeMailer(),  # e-mails ficam na memória
+                     ai_backend=FakeAiBackend())  # type: ignore[arg-type]
 
     @app.get("/demo/entrar", include_in_schema=False)
     def demo_login(perfil: str = "tecnico") -> RedirectResponse:

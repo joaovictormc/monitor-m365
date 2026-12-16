@@ -20,6 +20,7 @@ dependencies = [
     "apscheduler>=3.10,<4",
     "msal>=1.30",
     "azure-identity>=1.17",
+    "anthropic>=2.22",
     "azure-keyvault-secrets>=4.8",
     "msgraph-sdk>=1.5",
     "cryptography>=43",

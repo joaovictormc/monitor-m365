@@ -76,6 +76,8 @@ def test_tampered_session_cookie_is_rejected(web: Web) -> None:
     cookie = web.client.cookies.get("m365_session")
     assert cookie
     payload, _, signature = cookie.partition(".")
+    # Só o cookie adulterado vai ao servidor: com os dois no jar, qual vale depende da ordem de envio
+    web.client.cookies.clear()
     web.client.cookies.set("m365_session", payload[:-2] + "AA." + signature)
     response = web.client.get("/usage", follow_redirects=False)
     assert response.status_code == 303 and response.headers["location"] == "/auth/login"

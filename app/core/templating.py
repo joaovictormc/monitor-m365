@@ -24,6 +24,8 @@ TEMPLATE_DIRS = [
     APP_DIR / "modules" / "audit" / "templates",
     APP_DIR / "modules" / "permissions" / "templates",
     APP_DIR / "modules" / "health" / "templates",
+    APP_DIR / "modules" / "security" / "templates",
+    APP_DIR / "modules" / "advisor" / "templates",
 ]
 
 
@@ -37,6 +39,16 @@ def _fmt_date(value: date | datetime | None, tz: str = "America/Sao_Paulo") -> s
     return value.strftime("%d/%m/%Y")
 
 
+def _fmt_iso(value: str | None, tz: str = "America/Sao_Paulo") -> str:
+    """Data gravada como texto ISO (fotos em JSON). Texto inválido aparece como "—"."""
+    if not value:
+        return "—"
+    try:
+        return _fmt_date(datetime.fromisoformat(value), tz)
+    except ValueError:
+        return "—"
+
+
 STATUS_LABELS = {"success": "concluída", "error": "erro", "running": "em andamento", "skipped": "ignorada"}
 
 
@@ -46,6 +58,7 @@ def build_templates(timezone: str) -> Jinja2Templates:
         autoescape=select_autoescape(["html", "xml"]),
     )
     env.filters["date_br"] = lambda v: _fmt_date(v, timezone)
+    env.filters["iso_br"] = lambda v: _fmt_iso(v, timezone)
     env.filters["status_br"] = lambda v: STATUS_LABELS.get(v, v)
     env.filters["bytes_br"] = format_bytes
     env.filters["pct"] = lambda v: "—" if v is None else f"{v * 100:.0f}%"

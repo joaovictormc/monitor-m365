@@ -1,0 +1,17 @@
+<div class="ai-box" id="ai-{{ alert_id }}-box">
+{% if error %}
+  <p class="error-text">{{ error }}</p>
+{% elif advice %}
+  <p class="ai-label">Análise da IA</p>
+  <p><strong>{{ advice.summary }}</strong></p>
+  {% if advice.why_it_matters %}<p>{{ advice.why_it_matters }}</p>{% endif %}
+  {% if advice.steps %}
+  <ol class="ai-steps">{% for s in advice.steps %}<li>{{ s }}</li>{% endfor %}</ol>
+  {% endif %}
+  {% if advice.caution %}<p class="ai-caution"><strong>Cuidado:</strong> {{ advice.caution }}</p>{% endif %}
+  <p class="muted small">Gerada por IA{% if created_at %} em {{ created_at | date_br }}{% endif %}{% if model %} ({{ model }}){% endif %}.
+    É uma sugestão: confira antes de agir. O painel não altera nada sozinho. E-mails e nomes são trocados por códigos antes do envio.
+    <button class="btn ghost small" type="button" hx-post="/ai/alerts/{{ alert_id }}" hx-vals='{"force": "1"}'
+      hx-target="#ai-{{ alert_id }}" hx-swap="innerHTML">Analisar de novo</button></p>
+{% endif %}
+</div>
