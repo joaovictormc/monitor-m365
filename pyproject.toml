@@ -39,10 +39,9 @@ dev = [
 include = ["app*"]
 
 [tool.setuptools.package-data]
-"app" = ["templates/*.html", "static/*"]
-"app.modules.usage" = ["templates/usage/*.html"]
-"app.modules.admin" = ["templates/admin/*.html"]
-"app.modules.audit" = ["templates/audit/*.html"]
+# Templates de todos os módulos e todo o app/static (fontes e logos): conferido em tests/test_packaging.py
+"*" = ["templates/**/*.html"]
+"app" = ["static/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -9,9 +9,13 @@ WORKDIR /srv
 
 RUN groupadd --system app && useradd --system --gid app --home /srv app
 
+# Dependências pelas versões testadas, conferidas por hash; depois o app, sem resolver dependências de novo.
+COPY requirements.lock ./
+RUN pip install --require-hashes -r requirements.lock
+
 COPY pyproject.toml ./
 COPY app ./app
-RUN pip install .
+RUN pip install --no-deps .
 
 COPY alembic.ini ./
 COPY alembic ./alembic
@@ -26,5 +30,6 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
 
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 # Um único worker: o agendador (APScheduler) roda dentro do processo e não pode duplicar.
+# IP real do visitante: só é aceito o cabeçalho vindo do Caddy (FORWARDED_ALLOW_IPS, definido no docker-compose.yml).
 CMD ["uvicorn", "app.main:app_factory", "--factory", "--host", "0.0.0.0", "--port", "8000", \
-     "--workers", "1", "--proxy-headers", "--forwarded-allow-ips", "*"]
+     "--workers", "1", "--proxy-headers"]

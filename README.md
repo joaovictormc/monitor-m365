@@ -173,6 +173,8 @@ docker compose logs -f app           # "Aplicando migrações..." e depois o uvi
 - Sobem `db` (PostgreSQL 16), `app` (FastAPI, 1 worker — o agendador roda dentro do processo) e `caddy` (HTTPS automático via Let's Encrypt para `APP_DOMAIN`).
 - As migrações (`alembic upgrade head`) rodam na subida do container `app`.
 - Atualização: `git pull && docker compose up -d --build`.
+- **Versões fixas**: a imagem instala as dependências de `requirements.lock` (versões testadas, para Linux x86_64, conferidas por hash) e depois o app com `--no-deps`. Ao mudar uma dependência no `pyproject.toml`, atualize a `.venv`, rode os testes e gere o lock de novo com o comando do cabeçalho do arquivo. O teste `tests/test_packaging.py` confere que o lock cobre todas as dependências e que todo template, fonte e logo entra no pacote.
+- **IP real do visitante**: o app só aceita o cabeçalho `X-Forwarded-For` vindo do Caddy, que tem IP fixo na rede interna do compose (`CADDY_IP`, padrão `172.30.240.10`, na faixa `DOCKER_SUBNET`, padrão `172.30.240.0/24`). Se a faixa já estiver em uso no servidor, troque as duas no `.env`.
 - **Mais de um cliente no mesmo servidor**: cada cliente fica numa pasta própria (seu `.env`, `secrets/` e banco). Como o compose de hoje sobe um Caddy por instalação e só um pode usar as portas 80/443, o segundo cliente no mesmo servidor vai exigir um Caddy compartilhado. Esse ajuste fica para quando houver o segundo cliente.
 
 ### 5.2 Desenvolvimento e testes

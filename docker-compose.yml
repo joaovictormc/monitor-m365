@@ -19,6 +19,9 @@ services:
     build: .
     restart: unless-stopped
     env_file: .env
+    environment:
+      # O uvicorn só confia em X-Forwarded-For vindo do Caddy (IP fixo abaixo).
+      FORWARDED_ALLOW_IPS: ${CADDY_IP:-172.30.240.10}
     depends_on:
       db:
         condition: service_healthy
@@ -41,7 +44,9 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
-    networks: [internal]
+    networks:
+      internal:
+        ipv4_address: ${CADDY_IP:-172.30.240.10}
 
 volumes:
   pgdata:
@@ -50,3 +55,7 @@ volumes:
 
 networks:
   internal:
+    ipam:
+      config:
+        # Troque DOCKER_SUBNET e CADDY_IP no .env se essa faixa já estiver em uso no servidor.
+        - subnet: ${DOCKER_SUBNET:-172.30.240.0/24}
