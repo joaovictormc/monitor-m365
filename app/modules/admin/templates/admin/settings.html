@@ -49,6 +49,43 @@
 </section>
 </div>
 
+<section class="panel" id="alertas">
+  <h2>Alertas por e-mail</h2>
+  <p class="muted">Resumo semanal ({{ digest_schedule }}) com os alertas abertos da tela Saúde. Alertas críticos
+    (ex.: caixa de e-mail cheia) saem no mesmo dia em que aparecem.</p>
+  {% if not smtp_configured %}
+  <div class="alert" role="status">SMTP não configurado no servidor: os alertas aparecem no painel, mas nenhum
+    e-mail é enviado. Preencha SMTP_HOST, SMTP_FROM e a senha no .env e reinicie o app.</div>
+  {% endif %}
+  {% if alert_errors %}
+  <div class="alert" role="alert"><ul>{% for e in alert_errors %}<li>{{ e }}</li>{% endfor %}</ul></div>
+  {% endif %}
+  <form method="post" action="/admin/alerts" class="form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label class="check"><input type="checkbox" name="alerts_enabled" {% if form.alerts_enabled %}checked{% endif %}>
+      Enviar alertas por e-mail para este cliente</label>
+    <div class="split">
+      <label>E-mails da LAB (um por linha)
+        <textarea name="alert_emails_lab" rows="3" class="mono" placeholder="suporte@lab...">{{ form.alert_emails_lab or '' }}</textarea>
+      </label>
+      <label>E-mails dos gestores do cliente (um por linha)
+        <textarea name="alert_emails_client" rows="3" class="mono" placeholder="gestor@cliente...">{{ form.alert_emails_client or '' }}</textarea>
+      </label>
+    </div>
+    <div class="inline-form">
+      <button class="btn" type="submit">Salvar destinatários</button>
+      <button class="btn ghost" type="button" hx-post="/admin/alerts/send" hx-target="#alerts-result"
+        hx-confirm="Enviar agora o resumo dos alertas abertos para os destinatários salvos?">Enviar resumo agora</button>
+    </div>
+  </form>
+  <div id="alerts-result"></div>
+  {% if last_email %}
+  <p class="muted small">Último envio: {{ last_email.started_at | date_br }} ·
+    <span class="status status-{{ last_email.status }}">{{ {'success': 'enviado', 'skipped': 'não enviado', 'error': 'falhou'}.get(last_email.status, last_email.status) }}</span>
+    {% if last_email.details and last_email.details.mensagem and last_email.status != 'success' %}· {{ last_email.details.mensagem }}{% endif %}</p>
+  {% endif %}
+</section>
+
 <section class="panel">
   <h2>Grupos de setor</h2>
   <p class="muted">Grupos do Entra acompanhados na tela Permissões (membros e entradas e saídas). Exige

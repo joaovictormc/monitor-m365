@@ -30,7 +30,7 @@ router = APIRouter()
 SERVICE_LABELS = {"email": "E-mail", "onedrive": "OneDrive", "sharepoint": "SharePoint", "teams": "Teams"}
 CONCEALED_WARNING = ("Nomes ocultos nos relatórios. Desmarque a opção em Admin Center > Configurações > "
                      "Configurações da organização > Serviços > Relatórios")
-StatusFilter = Literal["", "Ativo", "Inativo"]
+StatusFilter = Literal["", "Ativo", "Só recebe", "Inativo"]
 # Gestores: intervalo mínimo entre coletas manuais (evita throttling no ambiente do cliente)
 MANUAL_COLLECTION_COOLDOWN = timedelta(minutes=15)
 

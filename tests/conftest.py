@@ -40,6 +40,9 @@ from alembic.config import Config  # noqa: E402
 from app.core.config import Settings, get_settings  # noqa: E402
 from app.core.db import Database  # noqa: E402
 
+# Os testes não leem o .env local: o que está nele (ex.: SMTP da instalação) mudaria o resultado.
+Settings.model_config["env_file"] = None
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -79,8 +82,9 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.core.models import Tenant  # noqa: E402
 from app.core.tenancy import ensure_tenant  # noqa: E402
 from app.main import create_app  # noqa: E402
+from app.modules.health.collector import HealthCollector  # noqa: E402
 from app.modules.usage.collector import UsageCollector  # noqa: E402
-from tests.fakes import FakeDelegatedFactory, FakeFactory, FakeGateway, FakeOidc  # noqa: E402
+from tests.fakes import FakeDelegatedFactory, FakeFactory, FakeGateway, FakeMailer, FakeOidc  # noqa: E402
 from tests.report_fixtures import BARBOZA_USERS, OTHER_CLIENT_USERS, build_reports  # noqa: E402
 
 def xlsx_rows(content: bytes) -> list[list[object]]:
@@ -117,6 +121,7 @@ class Web:
     tenant_a: int
     tenant_b: int
     delegated: FakeDelegatedFactory = field(default_factory=FakeDelegatedFactory)
+    mailer: FakeMailer = field(default_factory=FakeMailer)
     last_claims: dict = field(default_factory=dict)
 
     def login(self, tid: str, groups: list[str] | None = None, *, name: str = "Pessoa", **extra: object):
@@ -173,8 +178,10 @@ def web(settings: Settings, database: Database) -> Iterator[Web]:
     tenant_a, tenant_b = _seed(database, settings)
     # Coleta os dois enquanto B ainda está ativo; a subida do app (ensure_tenant) desativa B
     asyncio.run(UsageCollector(database, factory).collect_all())
+    asyncio.run(HealthCollector(database, factory).collect_all())
     delegated = FakeDelegatedFactory()
+    mailer = FakeMailer()
     app = create_app(settings, database=database, graph_factory=factory, oidc=oidc,  # type: ignore[arg-type]
-                     delegated_graph=delegated)  # type: ignore[arg-type]
+                     delegated_graph=delegated, mailer=mailer)  # type: ignore[arg-type]
     with TestClient(app, base_url="http://testserver") as client:
-        yield Web(client, database, factory, oidc, tenant_a, tenant_b, delegated)
+        yield Web(client, database, factory, oidc, tenant_a, tenant_b, delegated, mailer)

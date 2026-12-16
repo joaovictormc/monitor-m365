@@ -368,3 +368,21 @@ class FakeDelegatedFactory:
     async def open(self, token):
         self.gateway.tokens.append(token.access_token)
         yield self.gateway
+
+
+class FakeMailer:
+    """Guarda as mensagens em vez de enviar. error simula falha do servidor SMTP."""
+
+    def __init__(self, configured: bool = True, error: Exception | None = None) -> None:
+        self._configured = configured
+        self.error = error
+        self.sent: list = []
+
+    @property
+    def configured(self) -> bool:
+        return self._configured
+
+    def send(self, mail) -> None:  # type: ignore[no-untyped-def]
+        if self.error:
+            raise self.error
+        self.sent.append(mail)

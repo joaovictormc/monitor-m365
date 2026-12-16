@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 from typing import Annotated
 from urllib.parse import urlparse
@@ -27,6 +28,10 @@ from app.modules.usage.collector import GraphFactory
 logger = logging.getLogger(__name__)
 
 MAX_SITES = 50
+MAX_ALERT_EMAILS = 20
+# Validação simples (sem dependência nova): um @, domínio com ponto, sem espaços nem quebras de linha
+EMAIL_RE = re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
+                      r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$")
 
 
 class TenantSettingsForm(BaseModel):
@@ -86,6 +91,57 @@ def update_settings(session: Session, principal: Principal, tenant: Tenant, data
         tenant.monitored_sites = data.monitored_sites
         tenant.inactive_days = data.inactive_days
         audit.record(session, principal, "tenant.update", tenant_id=tenant.id, target=tenant.name, details=changes)
+        session.commit()
+    return tenant
+
+
+def _emails(raw: str, label: str) -> list[str]:
+    items = [e.strip().lower() for e in re.split(r"[\s,;]+", raw or "") if e.strip()]
+    invalid = [e for e in items if len(e) > 254 or not EMAIL_RE.match(e)]
+    if invalid:
+        raise ValueError(f"{label}: e-mail inválido: {', '.join(invalid[:3])}")
+    unique = list(dict.fromkeys(items))
+    if len(unique) > MAX_ALERT_EMAILS:
+        raise ValueError(f"{label}: no máximo {MAX_ALERT_EMAILS} endereços")
+    return unique
+
+
+class AlertSettingsForm(BaseModel):
+    """Destinatários dos alertas por e-mail. Endereços separados por linha, vírgula ou ponto e vírgula."""
+
+    enabled: bool = True
+    emails_lab: list[str] = Field(default_factory=list)
+    emails_client: list[str] = Field(default_factory=list)
+
+
+def parse_alert_form(form: dict[str, str]) -> AlertSettingsForm:
+    errors = []
+    lab = client = []
+    try:
+        lab = _emails(form.get("alert_emails_lab", ""), "E-mails da LAB")
+    except ValueError as exc:
+        errors.append(str(exc))
+    try:
+        client = _emails(form.get("alert_emails_client", ""), "E-mails dos gestores")
+    except ValueError as exc:
+        errors.append(str(exc))
+    if errors:
+        raise TenantFormError(errors)
+    return AlertSettingsForm(enabled=form.get("alerts_enabled") == "on", emails_lab=lab, emails_client=client)
+
+
+def update_alert_settings(session: Session, principal: Principal, tenant: Tenant, data: AlertSettingsForm) -> Tenant:
+    before = {"alerts_enabled": tenant.alerts_enabled, "alert_emails_lab": list(tenant.alert_emails_lab or []),
+              "alert_emails_client": list(tenant.alert_emails_client or [])}
+    after = {"alerts_enabled": data.enabled, "alert_emails_lab": data.emails_lab,
+             "alert_emails_client": data.emails_client}
+    changes = {k: {"de": before[k], "para": after[k]} for k in after if before[k] != after[k]}
+    if changes:
+        tenant.alerts_enabled = data.enabled
+        tenant.alert_emails_lab = data.emails_lab
+        tenant.alert_emails_client = data.emails_client
+        audit.record(session, principal, "tenant.alerts_update", tenant_id=tenant.id, target=tenant.name,
+                     details=changes)
         session.commit()
     return tenant
 

@@ -8,6 +8,7 @@ Dashboard hospedado pela LAB para monitorar e administrar o Microsoft 365 (Busin
 | 1. Uso do plano | **pronto** | Última atividade por usuário e serviço (E-mail, OneDrive, SharePoint, Teams) e licenças |
 | 2. Auditoria de arquivos | **pronto** | Quem abriu, baixou, editou, enviou, excluiu, moveu, copiou ou criou arquivos e pastas no SharePoint (log de auditoria do Purview) |
 | 3. Gestão de permissões | **pronto** | Membros dos grupos de setor, acesso por biblioteca e exceções em pastas e arquivos (compartilhamentos, links, permissões próprias), a partir do log de auditoria. O técnico da LAB também pode conceder e remover acesso a pastas (tela *Acesso a pastas*) e incluir ou remover membros dos grupos de setor, com a própria conta |
+| 4. Saúde do ambiente | **pronto** | Armazenamento (caixas de e-mail, SharePoint, OneDrive), licenças sem uso ou em contas bloqueadas, convidados externos, senhas antigas e apps usados para acessar o e-mail, com alertas no painel e por e-mail (resumo semanal e críticos no mesmo dia) |
 
 Stack: Python 3.12, FastAPI, msgraph-sdk, azure-identity, msal, Jinja2 + HTMX, PostgreSQL (SQLAlchemy 2 + Alembic), APScheduler, Docker Compose com Caddy (HTTPS).
 
@@ -42,9 +43,9 @@ Portal Entra (entra.microsoft.com) › **Identidade › Aplicativos › Registro
 
 | Tipo | Permissão | Uso |
 |---|---|---|
-| Aplicativo | `Reports.Read.All` | Os 5 relatórios de uso (`/reports/get…UserDetail`) |
+| Aplicativo | `Reports.Read.All` | Os 5 relatórios de uso (`/reports/get…UserDetail`) e os 4 da saúde do ambiente (`getMailboxUsageDetail`, `getSharePointSiteUsageDetail`, `getOneDriveUsageAccountDetail`, `getEmailAppUsageUserDetail`) |
 | Aplicativo | `LicenseAssignment.Read.All` | `GET /subscribedSkus` (licenças compradas × atribuídas) |
-| Aplicativo | `User.Read.All` (opcional) | `GET /users?$select=…,department`: só para o **setor** de cada usuário |
+| Aplicativo | `User.Read.All` (opcional) | `GET /users?$select=…`: **setor** de cada usuário e, na saúde do ambiente, conta bloqueada, licenças atribuídas, tipo (membro ou convidado), data de criação e da última troca de senha |
 | Aplicativo | `AuditLogsQuery-SharePoint.Read.All` (módulos 2 e 3) | `POST /security/auditLog/queries` e leitura dos registros do SharePoint (arquivos, compartilhamento e permissões) |
 | Aplicativo | `GroupMember.Read.All` (módulo 3) | `GET /groups` e `GET /groups/{id}/members`: lista de grupos e membros dos grupos de setor |
 | Delegada | `openid`, `profile`, `offline_access` | Apenas o login OIDC (não dão acesso a dados) |
@@ -131,6 +132,9 @@ Copie `.env.example` para `.env` (o `.env` nunca vai para o repositório).
 | `COLLECTION_HOUR`, `COLLECTION_MINUTE`, `TIMEZONE` | não | Horário da coleta (padrão 03:00 America/Sao_Paulo) |
 | `AUDIT_FIRST_WINDOW_DAYS` | não | Dias que a primeira coleta de auditoria busca, de 1 a 180 (padrão 180, tudo o que o log guarda) |
 | `DEFAULT_INACTIVE_DAYS` | não | Limite inicial de inatividade (padrão 30); depois é ajustável em Configurações |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURITY` | não | Servidor da caixa da LAB que envia os alertas. `SMTP_SECURITY`: `starttls` (587, padrão), `ssl` (465) ou `none` (só servidor local: com usuário e senha, o app recusa `none` em host remoto). Sem `SMTP_HOST`, os alertas ficam só no painel |
+| `SMTP_USERNAME`, `SMTP_PASSWORD_FILE` ou `SMTP_PASSWORD`, `SMTP_FROM` | se `SMTP_HOST` | Login e remetente. Prefira a senha em arquivo (ex.: `/run/secrets/smtp_password`); use um ou outro, não os dois |
+| `ALERTS_DIGEST_WEEKDAY`, `ALERTS_DIGEST_HOUR` | não | Dia (`mon` … `sun`) e hora do resumo semanal (padrão segunda, 08:00, no `TIMEZONE`) |
 
 ---
 
@@ -142,8 +146,9 @@ Copie `.env.example` para `.env` (o `.env` nunca vai para o repositório).
    - Admin Center › **Configurações › Configurações da organização › Serviços › Relatórios** → **desmarque** *Ocultar nomes de usuários, grupos e sites em todos os relatórios*. Sem isso os relatórios trazem hashes no lugar dos e-mails e o painel mostra um aviso.
 2. **No servidor**: crie a instalação do cliente (seção 5.1) com o `.env` preenchido e o `.pem` em `secrets/`.
 3. **No dashboard** (técnico da LAB): **Configurações** → confira os IDs, ajuste os dias para "inativo" e os sites monitorados (ex.: `https://barbozacontabilidade.sharepoint.com/sites/Central`) e clique em **Testar conexão**. O teste pede um token na autoridade do cliente, confere se `Reports.Read.All` e `LicenseAssignment.Read.All` foram consentidas, lê `/subscribedSkus` e informa se o setor (`User.Read.All`), a auditoria (`AuditLogsQuery-SharePoint.Read.All`) e os grupos de setor (`GroupMember.Read.All`) estão ativos. Em **Grupos de setor › Escolher grupos**, marque os grupos do Entra que representam os setores (a lista vem do Entra na hora). No primeiro teste OK, a data do consentimento é registrada.
-4. Em **Visão geral**, **Arquivos** e **Permissões**, clique em **Coletar agora** para a primeira carga.
-   Para as alterações do módulo 3, dê à conta do técnico o papel de proprietário do site monitorado e dos grupos de setor (ou a função Administrador de grupos). Daí em diante as três coletas rodam todo dia de madrugada, uma depois da outra.
+4. Em **Visão geral**, **Arquivos**, **Permissões** e **Saúde**, clique em **Coletar agora** para a primeira carga.
+   Em **Configurações › Alertas por e-mail**, informe os e-mails da LAB e dos gestores e use **Enviar resumo agora** para conferir o SMTP.
+   Para as alterações do módulo 3, dê à conta do técnico o papel de proprietário do site monitorado e dos grupos de setor (ou a função Administrador de grupos). Daí em diante as coletas rodam todo dia de madrugada, uma depois da outra (a da saúde por último, porque usa as licenças e a atividade recém-coletadas).
 5. **Auditoria no Purview**: o log de auditoria (Audit Standard) vem ligado por padrão. Para conferir, em purview.microsoft.com › **Auditoria**, uma pesquisa deve funcionar sem a faixa *Iniciar a gravação da atividade*. Se a faixa aparecer, clique nela e aguarde algumas horas.
 
 Toda alteração de configuração, teste de conexão, coleta manual e login fica em `audit_log`.
@@ -219,7 +224,8 @@ Todo texto vindo do Microsoft 365 é gravado como texto, nunca como fórmula, me
 - **Relatórios (v1.0, `period='D30'`)**: `getOffice365ActiveUserDetail`, `getEmailActivityUserDetail`, `getOneDriveActivityUserDetail`, `getSharePointActivityUserDetail`, `getTeamsUserActivityUserDetail`. A API responde `302` para um CSV pré-autenticado; o SDK segue o redirecionamento (e não envia o token ao host do download). Cada coleta é gravada com a **Report Refresh Date** — recoletar a mesma data atualiza, uma data nova cria histórico.
 - **Setor**: com `User.Read.All`, cada coleta lê `GET /users` (`$select` com `department`, páginas de 999) e atualiza o setor dos usuários dos relatórios, casando pelo e-mail (UPN). Se os nomes estiverem ocultos nos relatórios, o casamento não acontece. Erro nessa leitura não derruba a coleta; a situação fica em `job_runs.details.departments`.
 - **Licenças**: `GET /subscribedSkus` — compradas = `prepaidUnits.enabled`, atribuídas = `consumedUnits`. SKUs gratuitos com 10.000+ unidades (ex.: `FLOW_FREE`) aparecem na tabela, mas ficam fora do total.
-- **Inativo**: sem atividade em nenhum dos 4 serviços há mais de *N* dias (N em Configurações, padrão 30), contados a partir da data de referência do relatório.
+- **Situação**: *Ativo* com atividade em algum dos 4 serviços nos últimos *N* dias (N em Configurações, padrão 30), contados a partir da data de referência do relatório. Sem atividade nesse prazo, a conta é **Só recebe** se recebeu e-mails no período (`Receive Count` > 0) e **Inativo** se nem isso.
+- **Por que "Só recebe"**: pela documentação, a última atividade de e-mail é "a última vez que o usuário leu ou enviou e-mail"; receber não conta. Caixas compartilhadas, contas usadas só por encaminhamento ou acessadas por um app que a Microsoft não registra aparecem assim. A tela **Saúde › Como cada conta acessa o e-mail** mostra os apps registrados de cada conta. Um uso recente também pode não aparecer ainda por causa do atraso de 1 a 2 dias (às vezes mais) dos relatórios.
 - **Robustez**: 429/503/504 com respeito a `Retry-After` (RetryHandler do SDK) + nova tentativa com backoff para falhas de rede/5xx; falhas ficam registradas em `job_runs`.
 - **Atrasos e janelas**: os relatórios chegam com 1–2 dias de atraso (aviso no rodapé). Pela documentação, o relatório de **e-mail cobre 28 dias**, os demais 30.
 - **Não usado**: `signInActivity` e logs de entrada do Entra (exigem Entra ID P1).
@@ -262,11 +268,28 @@ Todo texto vindo do Microsoft 365 é gravado como texto, nunca como fórmula, me
 - **Limites**: o quadro mostra o que **mudou** nos últimos 180 dias. Permissões configuradas antes disso, ou herdadas do site, não aparecem no quadro (a tela de acessos atuais de um item mostra o estado real). Uma varredura do estado atual de todos os itens exigiria `Sites.FullControl.All`, que não é pedida.
 - **Tabelas**: `sector_groups`, `group_memberships` e `permission_events`. `audit_query_runs.kind` separa as pesquisas dos módulos 2 (`files`) e 3 (`permissions`).
 
-## 9. Estrutura
+## 9. Detalhes da saúde do ambiente e dos alertas
+
+- **Relatórios (v1.0, `Reports.Read.All`)**: `getMailboxUsageDetail(period='D7')` (uso e limites de cada caixa, em bytes), `getSharePointSiteUsageDetail(period='D7')`, `getOneDriveUsageAccountDetail(period='D7')` e `getEmailAppUsageUserDetail(period='D30')` (apps usados por conta). Uma foto por data de referência: recoletar a mesma data substitui a anterior.
+- **Sites e OneDrives sem endereço**: na prática a Microsoft devolve a coluna "Site URL" vazia nesses dois relatórios (conferido no ambiente da Barboza); só "Site Id" vem preenchida. Cada site é guardado pelo Site Id, e o endereço é completado a partir do log de auditoria (módulos 2 e 3), que traz o par `Site`/`SiteUrl`. Sites sem eventos de auditoria aparecem pelo nome do grupo dono ("Proprietários de X" vira "X"); OneDrives, pelo dono.
+- **Contas (`User.Read.All`, opcional)**: `GET /users` com `accountEnabled`, `assignedLicenses`, `userType`, `createdDateTime`, `lastPasswordChangeDateTime` e `externalUserState`. Nenhum desses campos exige Entra ID P1 (só `signInActivity` exige, e não é usado). Sem a permissão, a parte de contas fica vazia e o restante segue.
+- **Cota do SharePoint**: 1 TB + 10 GB por licença comprada de um plano que inclui SharePoint (Business Basic, Standard, Premium, E1/E3/E5 e equivalentes). Complementos como Power BI ou Defender não contam. Se nenhum plano for reconhecido, o painel usa todas as licenças pagas e avisa que a cota é estimada. OneDrive e caixas de e-mail têm cotas próprias, lidas do relatório.
+- **Alertas** (tabela `health_alerts`, um por problema, com chave estável):
+
+| Gravidade | Quando |
+|---|---|
+| Crítico | Caixa de e-mail no limite de envio; SharePoint em 95% ou mais da cota |
+| Atenção | Caixa em 90% ou acima do aviso da Microsoft; OneDrive em 90%; SharePoint em 80%; licença em conta bloqueada |
+| Informativo | Licenças compradas sem uso; contas licenciadas inativas (sem atividade e sem e-mails recebidos); convidado externo criado nos últimos 7 dias |
+
+  Um alerta que deixa de valer é resolvido; se voltar, é reaberto. Se piorar (ex.: de "perto do limite" para "cheia"), volta a ser novo para o aviso imediato.
+- **E-mails**: pelo SMTP de uma caixa da LAB (`SMTP_*`), sem nenhuma permissão de envio no Microsoft 365 do cliente. Críticos novos saem no fim da coleta em que aparecem, uma vez por abertura; se o envio falhar, a próxima coleta tenta de novo. O resumo semanal lista todos os alertas abertos e leva em anexo a planilha de uso dos usuários (`usuarios-AAAAMMDD.xlsx`, a mesma da tela Usuários, sem filtros); sem coleta de uso, vai sem anexo. O aviso de crítico não leva anexo. Destinatários (até 20 da LAB e 20 do cliente) e o liga/desliga ficam em **Configurações**, só para técnicos. Cada envio fica em `job_runs` (`alerts_email`) e o manual também em `audit_log`.
+
+## 10. Estrutura
 
 ```
 app/
-  core/            config, db, models (tenants, job_runs, audit_log), auth, tenancy, graph_client,
+  core/            config, db, models (tenants, job_runs, audit_log), auth, tenancy, graph_client, mailer (SMTP), units,
                    certificates, scheduler, jobs (base das coletas), exports (planilhas Excel), security (CSRF), audit,
                    templating, routes, delegated (token do técnico), delegated_graph (Graph em nome dele)
   modules/
@@ -274,6 +297,8 @@ app/
     admin/         configurações do cliente e teste de conexão (service, routes, templates)
     audit/         módulo 2: search (pesquisa no log, usada também pelo módulo 3), collector, paths
                    (biblioteca/Empresa/Ano), models, service, routes, templates
+    health/        saúde do ambiente: collector, reports (parse CSV), rules (alertas), notify (e-mails), models,
+                   service, routes, templates
     permissions/   módulo 3: collector (membros e eventos), parsing (auditData), state (bibliotecas e exceções),
                    sector_groups (escolha em Configurações), models, service, routes, actions, folders e
                    manage (alterações do técnico), templates

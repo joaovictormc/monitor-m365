@@ -3,6 +3,7 @@
 from app.core import models as core_models  # noqa: F401
 from app.core.db import Base
 from app.modules.audit import models as audit_models  # noqa: F401
+from app.modules.health import models as health_models  # noqa: F401
 from app.modules.permissions import models as permissions_models  # noqa: F401
 from app.modules.usage import models as usage_models  # noqa: F401
 

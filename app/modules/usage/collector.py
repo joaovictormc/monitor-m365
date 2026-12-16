@@ -12,7 +12,15 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.db import utcnow
-from app.core.graph_client import ROLE_USER_READ_ALL, DirectoryUser, GraphError, GraphGateway, Report, SkuInfo
+from app.core.graph_client import (
+    ROLE_USER_READ_ALL,
+    USAGE_REPORTS,
+    DirectoryUser,
+    GraphError,
+    GraphGateway,
+    Report,
+    SkuInfo,
+)
 from app.core.jobs import CollectionOutcome, GraphFactory, TenantCollector, TenantRef
 from app.core.models import Tenant
 from app.modules.usage.models import LicenseSnapshot, M365User, UsageSnapshot
@@ -51,7 +59,7 @@ class UsageCollector(TenantCollector):
     async def _fetch(self, entra_tenant_id: str) -> FetchResult:
         async with self._graph.open(entra_tenant_id) as graph:
             # Sequencial de propósito: poucas chamadas e menos chance de throttling
-            csv_by_report = {report: await graph.get_report_csv(report) for report in Report}
+            csv_by_report = {report: await graph.get_report_csv(report) for report in USAGE_REPORTS}
             skus = await graph.list_subscribed_skus()
             directory, department_status = await self._fetch_directory(graph)
         return FetchResult(csv_by_report, skus, directory, department_status)

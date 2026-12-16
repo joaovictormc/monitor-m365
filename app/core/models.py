@@ -32,6 +32,10 @@ class Tenant(TimestampMixin, Base):
     last_connection_test_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Marcado pela última coleta: relatórios com nomes ocultos (hash em vez de UPN)
     reports_names_concealed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # Alertas por e-mail (resumo semanal e críticos no dia): destinatários da LAB e do cliente
+    alerts_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    alert_emails_lab: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    alert_emails_client: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
     )

@@ -145,10 +145,13 @@ async def test_subscribed_skus_follows_next_link() -> None:
 
 async def test_list_users_selects_department_and_follows_next_link() -> None:
     server = FakeGraphServer()
-    first = "graph.microsoft.com/v1.0/users?$select=id,userPrincipalName,displayName,mail,department&$top=999"
-    page2 = "https://graph.microsoft.com/v1.0/users?%24select=id,userPrincipalName,displayName,mail,department&%24top=999&%24skiptoken=X2"
+    first = "graph.microsoft.com/v1.0/users?$select=id,userPrincipalName,displayName,mail,department,accountEnabled,assignedLicenses,userType,createdDateTime,lastPasswordChangeDateTime,externalUserState&$top=999"
+    page2 = "https://graph.microsoft.com/v1.0/users?%24select=id,userPrincipalName,displayName,mail,department,accountEnabled,assignedLicenses,userType,createdDateTime,lastPasswordChangeDateTime,externalUserState&%24top=999&%24skiptoken=X2"
     server.add(first, json_response(200, {"value": [
-        {"id": "u1", "userPrincipalName": "ana@barboza.com.br", "displayName": "Ana Souza", "department": "Fiscal"},
+        {"id": "u1", "userPrincipalName": "ana@barboza.com.br", "displayName": "Ana Souza", "department": "Fiscal",
+         "accountEnabled": False, "userType": "Member", "createdDateTime": "2025-01-10T12:00:00Z",
+         "lastPasswordChangeDateTime": "2025-02-01T08:30:00Z",
+         "assignedLicenses": [{"skuId": "3b555118-da6a-4418-894f-7df1e2096870", "disabledPlans": []}]},
         {"id": "u2", "userPrincipalName": "bruno@barboza.com.br", "displayName": "Bruno Lima", "department": "  "},
     ], "@odata.nextLink": page2}))
     server.add(page2.removeprefix("https://").replace("%24", "$"), json_response(200, {"value": [
@@ -160,6 +163,11 @@ async def test_list_users_selects_department_and_follows_next_link() -> None:
     assert [(u.upn, u.department) for u in users] == [
         ("ana@barboza.com.br", "Fiscal"), ("bruno@barboza.com.br", None), ("carla@barboza.com.br", "Pessoal")]
     assert len(server.requests) == 2  # segunda página pela URL inteira do nextLink
+    ana = users[0]
+    assert (ana.account_enabled, ana.user_type, ana.license_count) == (False, "Member", 1)
+    assert ana.created_at is not None and ana.created_at.year == 2025
+    assert ana.password_changed_at is not None and ana.password_changed_at.month == 2
+    assert users[2].license_count == 0 and users[2].account_enabled is None
 
 
 async def test_granted_app_roles_reads_token_roles() -> None:

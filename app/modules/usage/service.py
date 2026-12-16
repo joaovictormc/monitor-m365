@@ -23,6 +23,12 @@ ACTIVE_MONTH_DAYS = 30
 
 STATUS_ACTIVE = "Ativo"
 STATUS_INACTIVE = "Inativo"
+# Sem atividade no prazo, mas recebendo e-mails: para a Microsoft só leitura e envio contam como atividade
+# ("Last activity date: The last time the user performed a read or send email activity"). Típico de caixa
+# de setor aberta por outra pessoa, ou de uso que ainda não chegou ao relatório (24 a 48 horas de atraso).
+STATUS_RECEIVE_ONLY = "Só recebe"
+STATUSES = (STATUS_ACTIVE, STATUS_RECEIVE_ONLY, STATUS_INACTIVE)
+RECEIVE_COUNT = "Receive Count"
 
 SORT_KEYS = ("name", "email", "department", "email_last", "onedrive_last", "sharepoint_last", "teams_last",
              "last_any", "status")
@@ -37,6 +43,7 @@ class UserRow:
     last: dict[str, date | None]
     last_any: date | None
     status: str
+    received: int = 0  # e-mails recebidos no período do relatório
 
 
 @dataclass(frozen=True)
@@ -56,13 +63,22 @@ class Overview:
     inactive: int
     licenses: LicenseTotals
     last_job: JobRun | None
+    receive_only: int = 0
 
 
-def classify(last_any: date | None, reference: date, inactive_days: int) -> str:
-    """Inativo quando não há atividade em nenhum serviço há mais de `inactive_days` dias."""
-    if last_any is None or (reference - last_any).days > inactive_days:
-        return STATUS_INACTIVE
-    return STATUS_ACTIVE
+def classify(last_any: date | None, reference: date, inactive_days: int, received: int = 0) -> str:
+    """Inativo quando não há atividade em nenhum serviço há mais de `inactive_days` dias.
+
+    Quem está nessa situação mas recebeu e-mails no período fica como "Só recebe".
+    """
+    if last_any is not None and (reference - last_any).days <= inactive_days:
+        return STATUS_ACTIVE
+    return STATUS_RECEIVE_ONLY if received > 0 else STATUS_INACTIVE
+
+
+def _received(metrics: dict | None) -> int:
+    value = (metrics or {}).get(RECEIVE_COUNT)
+    return value if isinstance(value, int) and value > 0 else 0
 
 
 def latest_report_date(db: Session, tenant_id: int) -> date | None:
@@ -77,6 +93,12 @@ def latest_manual_job(db: Session, tenant_id: int) -> JobRun | None:
     return jobs.latest_job(db, tenant_id, JOB_USAGE, manual_only=True)
 
 
+def paid_skus(skus: list[LicenseSnapshot]) -> list[LicenseSnapshot]:
+    """Licenças pagas de usuário (exclui gratuitas, de autoatendimento e desativadas)."""
+    return [s for s in skus if s.applies_to == "User" and s.capability_status in PAID_STATUSES
+            and s.purchased < FREE_SKU_UNIT_THRESHOLD]
+
+
 def license_totals(db: Session, tenant_id: int) -> LicenseTotals:
     snapshot_date = db.scalar(
         select(func.max(LicenseSnapshot.snapshot_date)).where(LicenseSnapshot.tenant_id == tenant_id)
@@ -88,8 +110,7 @@ def license_totals(db: Session, tenant_id: int) -> LicenseTotals:
                                       LicenseSnapshot.snapshot_date == snapshot_date)
         .order_by(LicenseSnapshot.sku_part_number)
     ))
-    paid = [s for s in skus if s.applies_to == "User" and s.capability_status in PAID_STATUSES
-            and s.purchased < FREE_SKU_UNIT_THRESHOLD]
+    paid = paid_skus(skus)
     return LicenseTotals(sum(s.purchased for s in paid), sum(s.assigned for s in paid), snapshot_date, skus)
 
 
@@ -106,15 +127,19 @@ def user_rows(db: Session, tenant_id: int, inactive_days: int) -> tuple[list[Use
         UsageSnapshot.tenant_id == tenant_id, UsageSnapshot.report_date == report_date,
     ))
     by_user: dict[int, dict[str, date | None]] = {}
+    received: dict[int, int] = {}
     for snap in snapshots:
         by_user.setdefault(snap.user_id, {})[snap.service] = snap.last_activity_date
+        if snap.service == "email":
+            received[snap.user_id] = _received(snap.metrics)
     rows = []
     for user in users:
         last = {service: by_user.get(user.id, {}).get(service) for service in SERVICES}
         dates = [d for d in last.values() if d is not None]
         last_any = max(dates) if dates else None
+        got = received.get(user.id, 0)
         rows.append(UserRow(user.id, user.display_name or user.upn, user.email or user.upn, user.department,
-                            last, last_any, classify(last_any, report_date, inactive_days)))
+                            last, last_any, classify(last_any, report_date, inactive_days, got), got))
     return rows, report_date
 
 
@@ -147,8 +172,9 @@ def overview(db: Session, tenant_id: int, inactive_days: int) -> Overview:
         active_7 = sum(1 for r in rows if r.last_any and (report_date - r.last_any).days <= ACTIVE_RECENT_DAYS)
         active_30 = sum(1 for r in rows if r.last_any and (report_date - r.last_any).days <= ACTIVE_MONTH_DAYS)
     inactive = sum(1 for r in rows if r.status == STATUS_INACTIVE)
+    receive_only = sum(1 for r in rows if r.status == STATUS_RECEIVE_ONLY)
     return Overview(report_date, len(rows), active_7, active_30, inactive, license_totals(db, tenant_id),
-                    latest_job(db, tenant_id))
+                    latest_job(db, tenant_id), receive_only)
 
 
 @dataclass(frozen=True)
@@ -175,7 +201,7 @@ EXPORT_COLUMNS = [
     Column("Nome", 28), Column("E-mail", 32), Column("Setor", 20),
     Column("Última atividade: E-mail", 14, "date"), Column("OneDrive", 13, "date"), Column("SharePoint", 13, "date"),
     Column("Teams", 13, "date"), Column("Qualquer serviço", 15, "date"),
-    Column("Situação", 12, tone=tone_by_value({"Ativo": "ok", "Inativo": "warn"})),
+    Column("Situação", 12, tone=tone_by_value({STATUS_ACTIVE: "ok", STATUS_RECEIVE_ONLY: "info", STATUS_INACTIVE: "warn"})),
 ]
 
 

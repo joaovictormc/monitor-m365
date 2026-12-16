@@ -19,6 +19,7 @@
     <select name="status">
       <option value="">Todas</option>
       <option value="Ativo" {% if filters.status == 'Ativo' %}selected{% endif %}>Ativo</option>
+      <option value="Só recebe" {% if filters.status == 'Só recebe' %}selected{% endif %}>Só recebe</option>
       <option value="Inativo" {% if filters.status == 'Inativo' %}selected{% endif %}>Inativo</option>
     </select>
   </label>

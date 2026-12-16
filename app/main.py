@@ -9,9 +9,9 @@ from contextlib import asynccontextmanager
 from datetime import timedelta
 
 from fastapi import FastAPI, Request
-from starlette.exceptions import HTTPException
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.responses import Response
 
@@ -22,13 +22,17 @@ from app.core.db import Database
 from app.core.delegated import DelegatedTokenStore
 from app.core.delegated_graph import DelegatedGraphFactory
 from app.core.graph_client import TenantGraphFactory
+from app.core.mailer import Mailer, SmtpMailer
 from app.core.routes import router as core_router
 from app.core.scheduler import JobScheduler
 from app.core.templating import APP_DIR, build_templates, render
 from app.core.tenancy import NotAuthenticated, ensure_tenant
 from app.modules.admin.routes import router as admin_router
-from app.modules.audit.routes import router as audit_router
 from app.modules.audit.collector import AuditCollector
+from app.modules.audit.routes import router as audit_router
+from app.modules.health.collector import HealthCollector
+from app.modules.health.notify import AlertNotifier
+from app.modules.health.routes import router as health_router
 from app.modules.permissions.actions import router as permissions_actions_router
 from app.modules.permissions.collector import PermissionsCollector
 from app.modules.permissions.folders import router as permissions_folders_router
@@ -62,6 +66,7 @@ def create_app(
     graph_factory: GraphFactory | None = None,
     oidc: OidcClient | None = None,
     delegated_graph: DelegatedGraphFactory | None = None,
+    mailer: Mailer | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     database = database or Database(settings.database_url)
@@ -76,7 +81,10 @@ def create_app(
                                      first_window=timedelta(days=settings.audit_first_window_days))
     permissions_collector = PermissionsCollector(database, graph_factory,
                                                  first_window=timedelta(days=settings.audit_first_window_days))
-    scheduler = JobScheduler(settings, collector, audit_collector, permissions_collector)
+    notifier = AlertNotifier(settings, database, mailer or SmtpMailer(settings))
+    health_collector = HealthCollector(database, graph_factory, notifier)
+    scheduler = JobScheduler(settings, collector, audit_collector, permissions_collector, health_collector,
+                             digest_sender=notifier)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -99,6 +107,8 @@ def create_app(
     app.state.collector = collector
     app.state.audit_collector = audit_collector
     app.state.permissions_collector = permissions_collector
+    app.state.health_collector = health_collector
+    app.state.notifier = notifier
     app.state.scheduler = scheduler
     app.state.templates = build_templates(settings.timezone)
 
@@ -127,6 +137,7 @@ def create_app(
     app.include_router(permissions_router)
     app.include_router(permissions_actions_router)
     app.include_router(permissions_folders_router)
+    app.include_router(health_router)
     return app
 
 

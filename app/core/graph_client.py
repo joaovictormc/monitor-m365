@@ -58,8 +58,11 @@ REQUIRED_APP_ROLES = frozenset({"Reports.Read.All", "LicenseAssignment.Read.All"
 # Opcional: só para o setor (department). GET /users exige no mínimo User.Read.All (aplicativo);
 # User.ReadBasic.All não inclui department.
 ROLE_USER_READ_ALL = "User.Read.All"
-# department não vem por padrão em v1.0: exige $select. Página máxima de /users: 999.
-USER_SELECT = ["id", "userPrincipalName", "displayName", "mail", "department"]
+# department e os campos de conta não vêm por padrão em v1.0: exigem $select (documentação de user). Nenhum
+# deles exige Entra ID P1 (só signInActivity exige, e não é usado). Página máxima de /users: 999.
+USER_SELECT = ["id", "userPrincipalName", "displayName", "mail", "department", "accountEnabled",
+               "assignedLicenses", "userType", "createdDateTime", "lastPasswordChangeDateTime",
+               "externalUserState"]
 USERS_PAGE_SIZE = 999
 # Módulo 2: pesquisa no log de auditoria do Purview (POST /security/auditLog/queries).
 # Permissão por serviço, só SharePoint (decisão da LAB); não usa AuditLogsQuery.Read.All.
@@ -82,6 +85,19 @@ class Report(StrEnum):
     ONEDRIVE_ACTIVITY = "getOneDriveActivityUserDetail"
     SHAREPOINT_ACTIVITY = "getSharePointActivityUserDetail"
     TEAMS_USER_ACTIVITY = "getTeamsUserActivityUserDetail"
+    # Saúde do ambiente (mesma permissão, mesmo formato: 302 para um CSV)
+    MAILBOX_USAGE = "getMailboxUsageDetail"
+    SHAREPOINT_SITE_USAGE = "getSharePointSiteUsageDetail"
+    ONEDRIVE_USAGE = "getOneDriveUsageAccountDetail"
+    EMAIL_APP_USAGE = "getEmailAppUsageUserDetail"
+
+
+# Relatórios do módulo 1 (uso do plano)
+USAGE_REPORTS = (Report.OFFICE365_ACTIVE_USER, Report.EMAIL_ACTIVITY, Report.ONEDRIVE_ACTIVITY,
+                 Report.SHAREPOINT_ACTIVITY, Report.TEAMS_USER_ACTIVITY)
+# Saúde do ambiente: armazenamento é uma foto do dia (D7 basta); apps de e-mail olham 30 dias
+HEALTH_REPORT_PERIODS = {Report.MAILBOX_USAGE: "D7", Report.SHAREPOINT_SITE_USAGE: "D7",
+                         Report.ONEDRIVE_USAGE: "D7", Report.EMAIL_APP_USAGE: "D30"}
 
 
 class GraphError(RuntimeError):
@@ -113,6 +129,13 @@ class DirectoryUser:
     display_name: str | None
     mail: str | None
     department: str | None
+    # Campos de conta (saúde do ambiente). None quando a Microsoft não devolve o valor.
+    account_enabled: bool | None = None
+    license_count: int = 0
+    user_type: str | None = None  # Member | Guest
+    created_at: datetime.datetime | None = None
+    password_changed_at: datetime.datetime | None = None
+    external_user_state: str | None = None  # PendingAcceptance | Accepted (convidados)
 
 
 @dataclass(frozen=True)
@@ -259,6 +282,10 @@ class MsGraphGateway:
             Report.ONEDRIVE_ACTIVITY: self._client.reports.get_one_drive_activity_user_detail_with_period,
             Report.SHAREPOINT_ACTIVITY: self._client.reports.get_share_point_activity_user_detail_with_period,
             Report.TEAMS_USER_ACTIVITY: self._client.reports.get_teams_user_activity_user_detail_with_period,
+            Report.MAILBOX_USAGE: self._client.reports.get_mailbox_usage_detail_with_period,
+            Report.SHAREPOINT_SITE_USAGE: self._client.reports.get_share_point_site_usage_detail_with_period,
+            Report.ONEDRIVE_USAGE: self._client.reports.get_one_drive_usage_account_detail_with_period,
+            Report.EMAIL_APP_USAGE: self._client.reports.get_email_app_usage_user_detail_with_period,
         }
         builder = builders[report](period)
         content: bytes | None = await with_transient_retry(
@@ -406,7 +433,10 @@ def _to_sku_info(item: Any) -> SkuInfo:
 def _to_directory_user(item: Any) -> DirectoryUser:
     department = (item.department or "").strip() or None
     return DirectoryUser(entra_id=str(item.id or ""), upn=item.user_principal_name, display_name=item.display_name,
-                         mail=item.mail, department=department)
+                         mail=item.mail, department=department, account_enabled=item.account_enabled,
+                         license_count=len(item.assigned_licenses or []), user_type=item.user_type,
+                         created_at=item.created_date_time, password_changed_at=item.last_password_change_date_time,
+                         external_user_state=item.external_user_state)
 
 
 def group_kind(group_types: list[str] | None, security_enabled: bool | None, mail_enabled: bool | None) -> str:

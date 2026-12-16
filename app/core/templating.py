@@ -13,6 +13,7 @@ from jinja2 import ChoiceLoader, Environment, FileSystemLoader, select_autoescap
 from starlette.responses import Response
 
 from app.core.security import csrf_token
+from app.core.units import format_bytes
 from app.core.tenancy import SESSION_PRINCIPAL
 
 APP_DIR = Path(__file__).resolve().parent.parent
@@ -22,6 +23,7 @@ TEMPLATE_DIRS = [
     APP_DIR / "modules" / "admin" / "templates",
     APP_DIR / "modules" / "audit" / "templates",
     APP_DIR / "modules" / "permissions" / "templates",
+    APP_DIR / "modules" / "health" / "templates",
 ]
 
 
@@ -45,6 +47,8 @@ def build_templates(timezone: str) -> Jinja2Templates:
     )
     env.filters["date_br"] = lambda v: _fmt_date(v, timezone)
     env.filters["status_br"] = lambda v: STATUS_LABELS.get(v, v)
+    env.filters["bytes_br"] = format_bytes
+    env.filters["pct"] = lambda v: "—" if v is None else f"{v * 100:.0f}%"
     return Jinja2Templates(env=env)
 
 

@@ -33,7 +33,7 @@
       <td class="mono">{{ r.email }}</td>
       <td>{{ r.department or "—" }}</td>
       {% for s in services %}<td class="date">{{ r.last[s] | date_br }}</td>{% endfor %}
-      <td><span class="pill {{ 'pill-off' if r.status == 'Inativo' else 'pill-on' }}">{{ r.status }}</span></td>
+      <td><span class="pill {{ {'Inativo': 'pill-off', 'Só recebe': 'pill-info'}.get(r.status, 'pill-on') }}"{% if r.status == 'Só recebe' %} title="Recebeu {{ r.received }} e-mails no período, sem leitura nem envio registrados pela Microsoft"{% endif %}>{{ r.status }}</span></td>
     </tr>
   {% else %}
     <tr><td colspan="8" class="empty">Nenhum usuário para os filtros escolhidos.</td></tr>

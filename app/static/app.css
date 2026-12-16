@@ -221,6 +221,20 @@ a.sort.is-active.desc::after { content: " ↓"; color: var(--red-ink); }
   border-radius: var(--radius-s); white-space: nowrap; }
 .pill-on { background: var(--ok-bg); color: var(--ok); }
 .pill-off { background: var(--warn-bg); color: var(--warn); }
+.pill-info { background: var(--info-bg); color: var(--info); }
+.sev-critical { background: var(--bad-bg); color: var(--bad); }
+.sev-warning { background: var(--warn-bg); color: var(--warn); }
+.sev-info { background: var(--info-bg); color: var(--info); }
+/* Barra de uso (armazenamento): elemento nativo <meter>; a CSP não permite estilo inline */
+meter.usage { width: 6.5rem; height: 0.55rem; vertical-align: middle; border-radius: var(--radius-s);
+  background: #ececea; border: 0; }
+meter.usage::-webkit-meter-bar { background: #ececea; border: 0; border-radius: var(--radius-s); height: 0.55rem; }
+meter.usage::-webkit-meter-optimum-value { background: var(--ok); }
+meter.usage::-webkit-meter-suboptimum-value { background: var(--warn); }
+meter.usage::-webkit-meter-even-less-good-value { background: var(--red); }
+meter.usage::-moz-meter-bar { background: var(--ok); }
+meter.usage:-moz-meter-sub-optimum::-moz-meter-bar { background: var(--warn); }
+meter.usage:-moz-meter-sub-sub-optimum::-moz-meter-bar { background: var(--red); }
 .tag { background: #ececea; color: var(--ink-soft); }
 .tag.warn { background: var(--warn-bg); color: var(--warn); }
 .status-success { background: var(--ok-bg); color: var(--ok); }
@@ -291,3 +305,13 @@ a.sort.is-active.desc::after { content: " ↓"; color: var(--red-ink); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Saúde: listas longas recolhidas e resumo dos apps de e-mail */
+details.more { margin-top: var(--space-3); }
+details.more > summary { cursor: pointer; font-weight: 600; font-size: 0.88rem; color: var(--ink-soft); padding: var(--space-2) 0; }
+details.more > summary:hover { text-decoration: underline; }
+details.more > summary:focus-visible { outline: 2px solid var(--red-ink); outline-offset: 2px; }
+.usage-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.usage-cell { white-space: nowrap; }
+.app-counts { list-style: none; padding: 0; margin: 0 0 var(--space-3); display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); }
+.nowrap { white-space: nowrap; }

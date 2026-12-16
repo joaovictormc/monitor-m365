@@ -126,23 +126,51 @@ def _permission_records(now: datetime) -> list:
 
 
 def _gateway(users: list[tuple], now: datetime):  # type: ignore[no-untyped-def]
-    from app.core.graph_client import DirectoryGroup, DirectoryUser, GroupMember
+    from app.core.graph_client import DirectoryGroup, GroupMember
     from tests.fakes import ALL_ROLES, FakeGateway
     from tests.report_fixtures import FakeUser, build_reports
 
     rng = random.Random(7)
-    fake_users = [FakeUser(u[0], u[1], email=u[3], onedrive=u[4], sharepoint=u[5], teams=u[6], entra_id=u[7])
-                  for u in users]
+    # Saúde: caixas e OneDrives de tamanhos variados (uma cheia, uma perto do limite) e apps de e-mail diversos
+    apps = [("Outlook For Windows", "Outlook For Web"), ("Outlook For Mobile",), ("Outlook For Web",),
+            ("IMAP4 App", "SMTP App")]
+    mailbox = {0: 49.7, 5: 45.2}
+    onedrive = {2: 940.0}
+    fake_users = [FakeUser(u[0], u[1], email=u[3], onedrive=u[4], sharepoint=u[5], teams=u[6], entra_id=u[7],
+                           received=0 if i == 27 else rng.randint(5, 900),
+                           mailbox_gb=mailbox.get(i, round(rng.uniform(0.3, 18), 1)),
+                           onedrive_gb=onedrive.get(i, round(rng.uniform(0.1, 60), 1)),
+                           email_apps=apps[i % len(apps)] if u[3] else ())
+                  for i, u in enumerate(users)]
     groups = [DirectoryGroup(f"g-{i}", name, f"Equipe {name}", "security") for i, name in enumerate(SECTORS[:4])]
     members = {g.group_id: [GroupMember(u[7], "user", u[1], u[0], u[0]) for u in users if u[2] == g.display_name]
                for g in groups}
     return FakeGateway(
         build_reports(fake_users, refresh_date=(now.date() - timedelta(days=2)).isoformat()),
         roles=ALL_ROLES | {"User.Read.All", "AuditLogsQuery-SharePoint.Read.All", "GroupMember.Read.All"},
-        directory=[DirectoryUser(u[7], u[0], u[1], u[0], u[2]) for u in users],
+        directory=_directory(users, now),
         audit_records=_file_records(rng, users, now) + _permission_records(now),
         groups=groups, members=members,
     ), groups
+
+
+def _directory(users: list[tuple], now: datetime) -> list:
+    """Contas do Entra: uma bloqueada com licença, senhas antigas e dois convidados (um recente)."""
+    from app.core.graph_client import DirectoryUser
+
+    accounts = [DirectoryUser(u[7], u[0], u[1], u[0], u[2], account_enabled=(i != 10), license_count=1,
+                              user_type="Member", created_at=now - timedelta(days=900),
+                              password_changed_at=now - timedelta(days=500 if i % 6 == 1 else 60))
+                for i, u in enumerate(users)]
+    accounts += [
+        DirectoryUser("0d9b3c1e-0000-4000-8000-9000000000a1", "contador_acme.com#EXT#@barboza.onmicrosoft.com",
+                      "Contador ACME", "contador@acme.com", None, account_enabled=True, user_type="Guest",
+                      created_at=now - timedelta(days=2), external_user_state="PendingAcceptance"),
+        DirectoryUser("0d9b3c1e-0000-4000-8000-9000000000a2", "auditor_ext.com#EXT#@barboza.onmicrosoft.com",
+                      "Auditoria Externa", "auditor@ext.com", None, account_enabled=True, user_type="Guest",
+                      created_at=now - timedelta(days=120), external_user_state="Accepted"),
+    ]
+    return accounts
 
 
 def _delegated():  # type: ignore[no-untyped-def]
@@ -205,14 +233,15 @@ class DemoOidc:
 
 
 def _seed_database(gateway, groups) -> None:  # type: ignore[no-untyped-def]
-    from alembic import command
     from alembic.config import Config
 
+    from alembic import command
     from app.core.config import get_settings
     from app.core.db import Database
     from app.core.models import Tenant
     from app.core.tenancy import ensure_tenant
     from app.modules.audit.collector import AuditCollector
+    from app.modules.health.collector import HealthCollector
     from app.modules.permissions.collector import PermissionsCollector
     from app.modules.permissions.models import SectorGroup
     from app.modules.usage.collector import UsageCollector
@@ -228,7 +257,10 @@ def _seed_database(gateway, groups) -> None:  # type: ignore[no-untyped-def]
         command.upgrade(cfg, "head")
     tenant_id = ensure_tenant(database, get_settings())
     with database.session() as s:
-        s.get(Tenant, tenant_id).monitored_sites = [SITE]
+        tenant = s.get(Tenant, tenant_id)
+        tenant.monitored_sites = [SITE]
+        tenant.alert_emails_lab = ["suporte@lab.demo"]
+        tenant.alert_emails_client = ["marta@barboza.com.br"]
         for g in groups:
             s.add(SectorGroup(tenant_id=tenant_id, entra_group_id=g.group_id, display_name=g.display_name,
                               group_kind="security"))
@@ -239,7 +271,7 @@ def _seed_database(gateway, groups) -> None:  # type: ignore[no-untyped-def]
 
     factory = FakeFactory({TENANT: gateway})
     for collector in (UsageCollector(database, factory), AuditCollector(database, factory, sleep=no_sleep),
-                      PermissionsCollector(database, factory, sleep=no_sleep)):
+                      PermissionsCollector(database, factory, sleep=no_sleep), HealthCollector(database, factory)):
         asyncio.run(collector.collect_all(trigger="manual"))
     database.engine.dispose()
 
@@ -256,7 +288,7 @@ def main() -> int:
     from app.core.config import get_settings
     from app.core.db import Database
     from app.main import create_app
-    from tests.fakes import FakeFactory
+    from tests.fakes import FakeFactory, FakeMailer
 
     now = datetime.now(UTC)
     users = _users(random.Random(42), now.date() - timedelta(days=2))
@@ -266,7 +298,7 @@ def main() -> int:
     oidc = DemoOidc()
     app = create_app(get_settings(), database=Database(get_settings().database_url),
                      graph_factory=FakeFactory({TENANT: gateway}), oidc=oidc,  # type: ignore[arg-type]
-                     delegated_graph=_delegated())
+                     delegated_graph=_delegated(), mailer=FakeMailer())  # e-mails ficam na memória
 
     @app.get("/demo/entrar", include_in_schema=False)
     def demo_login(perfil: str = "tecnico") -> RedirectResponse:

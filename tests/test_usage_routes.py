@@ -36,8 +36,9 @@ def test_inactive_threshold_is_configurable_per_client(web: Web) -> None:
         s.get(Tenant, web.tenant_a).inactive_days = 10
         s.commit()
     web.login_manager_a()
-    page = web.client.get("/usage/users?status=Inativo").text
-    assert "Bruno Lima" in page and "Ana Souza" not in page  # 17 dias > 10
+    # Bruno: 17 dias > 10, mas recebe e-mails, então "Só recebe" (Inativo é só quem nem recebe)
+    page = web.client.get("/usage/users", params={"status": "Só recebe"}).text
+    assert "Bruno Lima" in page and "Ana Souza" not in page
 
 
 def test_users_filter_by_status(web: Web) -> None:
@@ -148,7 +149,8 @@ def test_manager_has_cooldown_between_manual_collections(web: Web) -> None:
 
 def test_manager_sees_generic_error_staff_sees_detail(web: Web) -> None:
     with web.database.session() as s:
-        job = s.scalars(select(JobRun).where(JobRun.tenant_id == web.tenant_a)).first()
+        job = s.scalars(select(JobRun).where(JobRun.tenant_id == web.tenant_a,
+                                             JobRun.job == "usage_collection")).one()
         job.status, job.error = "error", "GraphAuthError: AADSTS7000215 detalhe interno"
         s.commit()
     web.login_manager_a()
@@ -164,7 +166,8 @@ def test_scheduled_collection_covers_only_active_tenant(web: Web) -> None:
 
     asyncio.run(web.client.app.state.collector.collect_all())
     with web.database.session() as s:
-        runs = s.scalars(select(JobRun).where(JobRun.trigger == "scheduled")).all()
+        runs = s.scalars(select(JobRun).where(JobRun.trigger == "scheduled",
+                                              JobRun.job == "usage_collection")).all()
     assert sorted(r.tenant_id for r in runs) == sorted([web.tenant_a, web.tenant_b, web.tenant_a])
     assert all(r.status == "success" for r in runs)
 
@@ -174,3 +177,40 @@ def test_classify_boundary() -> None:
     assert service.classify(date(2026, 11, 12), ref, 30) == "Ativo"  # exatamente 30 dias
     assert service.classify(date(2026, 11, 11), ref, 30) == "Inativo"
     assert service.classify(None, ref, 30) == "Inativo"
+
+
+def test_classify_receive_only() -> None:
+    ref = date(2026, 12, 14)
+    assert service.classify(date(2026, 12, 1), ref, 30, received=900) == service.STATUS_ACTIVE
+    assert service.classify(date(2026, 11, 10), ref, 30, received=944) == service.STATUS_RECEIVE_ONLY
+    assert service.classify(None, ref, 30, received=6) == service.STATUS_RECEIVE_ONLY
+    assert service.classify(None, ref, 30, received=0) == service.STATUS_INACTIVE
+
+
+def _set_received(web: Web, upn: str, count: int) -> None:
+    from app.modules.usage.models import UsageSnapshot
+    with web.database.session() as s:
+        user = s.scalar(select(M365User).where(M365User.tenant_id == web.tenant_a, M365User.upn == upn))
+        snap = s.scalar(select(UsageSnapshot).where(UsageSnapshot.user_id == user.id,
+                                                    UsageSnapshot.service == "email"))
+        snap.metrics = {**snap.metrics, "Receive Count": count}
+        s.commit()
+
+
+def test_receive_only_status_in_list_overview_and_xlsx(web: Web) -> None:
+    _set_received(web, "carla@barboza.com.br", 944)
+    with web.database.session() as s:
+        data = service.overview(s, web.tenant_a, 30)
+    assert (data.inactive, data.receive_only) == (1, 1)
+    web.login_manager_a()
+    listing = web.client.get("/usage/users", params={"status": "Só recebe"}).text
+    assert "Carla Dias" in listing and "Diego Rocha" not in listing and "pill-info" in listing
+    assert "Recebeu 944 e-mails" in listing
+    assert "1 só recebe" in web.client.get("/usage").text
+    rows = xlsx_rows(web.client.get("/usage/users.xlsx", params={"status": "Só recebe"}).content)
+    assert [r[0] for r in rows[1:]] == ["Carla Dias"] and rows[1][-1] == "Só recebe"
+
+
+def test_unknown_status_filter_is_rejected(web: Web) -> None:
+    web.login_manager_a()
+    assert web.client.get("/usage/users", params={"status": "Qualquer"}).status_code == 422
