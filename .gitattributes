@@ -1,2 +1,6 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+# Scripts executados no container Linux precisam de LF
+*.sh text eol=lf
+Caddyfile text eol=lf
+Dockerfile text eol=lf

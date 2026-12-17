@@ -1,0 +1,19 @@
+{% if error %}
+<div class="alert" role="alert">{{ error }}</div>
+{% else %}
+<form class="form group-picker" hx-post="/admin/groups" hx-target="#sector-groups">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <p class="muted small">{{ groups | length }} grupo(s) no Entra. Marque os de setor (até {{ max_groups }}). Ao desmarcar, o histórico de membros do grupo é apagado.</p>
+  <fieldset>
+    <legend class="sr-only">Grupos do Entra</legend>
+    {% for g in groups %}
+    <label class="check"><input type="checkbox" name="group_ids" value="{{ g.group_id }}" {% if g.group_id in chosen %}checked{% endif %}>
+      <span><strong>{{ g.display_name }}</strong> <span class="muted small">{{ group_kinds.get(g.kind, g.kind) }}</span>
+      {% if g.description %}<br><span class="muted small">{{ g.description }}</span>{% endif %}</span></label>
+    {% else %}
+    <p class="muted">Nenhum grupo encontrado.</p>
+    {% endfor %}
+  </fieldset>
+  <button class="btn" type="submit">Salvar grupos de setor</button>
+</form>
+{% endif %}

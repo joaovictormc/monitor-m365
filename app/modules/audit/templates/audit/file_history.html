@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}{{ event.file_name or "Arquivo" }} · {{ ctx.name }}{% endblock %}
+{% block content %}
+<section class="page-head">
+  <div>
+    <nav class="breadcrumb" aria-label="Caminho"><a href="/audit">Arquivos</a></nav>
+    <h1>{{ event.file_name or event.object_id }}</h1>
+    <dl class="facts">
+      <dt>Biblioteca</dt><dd>{{ library_titles.get(event.library, event.library) if event.library else "—" }}</dd>
+      <dt>Empresa / Ano</dt><dd>{{ event.company or "—" }} / {{ event.year or "—" }}</dd>
+      <dt>Pasta</dt><dd class="mono small">{{ event.folder_path or "—" }}</dd>
+      <dt>Caminho</dt><dd class="mono small">{{ event.object_id }}</dd>
+    </dl>
+  </div>
+</section>
+
+<section class="panel">
+  <h2>Histórico</h2>
+  <p class="muted">{{ history | length }} evento(s) coletado(s) para este arquivo{% if history | length >= 500 %} (mostrando os 500 mais recentes){% endif %}.</p>
+  <div class="table-wrap">
+  <table class="data">
+    <thead><tr><th>Data e hora</th><th>Ação</th><th>Usuário</th><th>IP</th></tr></thead>
+    <tbody>
+    {% for e in history %}
+      <tr><td class="date">{{ e.occurred_at | date_br }}</td>
+        <td><span class="pill act-{{ action_of.get(e.operation, 'outro') }}">{{ labels.get(e.operation, e.operation) }}</span>
+          {% set dest = destination(e) %}{% if dest %}<br><span class="muted small">para {{ dest }}</span>{% endif %}</td>
+        <td class="mono">{{ e.user_upn or "—" }}</td><td class="mono small">{{ e.client_ip or "—" }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% endblock %}

@@ -1,0 +1,11 @@
+<div class="table-tools">
+  <span class="muted">{{ total }} evento(s) de {{ filters.start.strftime('%d/%m/%Y') }} a {{ filters.end.strftime('%d/%m/%Y') }}{% if pages > 1 %} · página {{ page }} de {{ pages }}{% endif %}</span>
+  <a class="btn ghost" href="/permissions/history.xlsx?{{ qs }}">Exportar Excel</a>
+</div>
+{% include "permissions/_events.html" %}
+{% if pages > 1 %}
+<nav class="pager" aria-label="Páginas">
+  {% if page > 1 %}<a class="btn ghost" href="/permissions/history?{{ prev_qs }}" hx-get="/permissions/history?{{ prev_qs }}" hx-target="#history-table" hx-push-url="true">Anterior</a>{% endif %}
+  {% if page < pages %}<a class="btn ghost" href="/permissions/history?{{ next_qs }}" hx-get="/permissions/history?{{ next_qs }}" hx-target="#history-table" hx-push-url="true">Próxima</a>{% endif %}
+</nav>
+{% endif %}

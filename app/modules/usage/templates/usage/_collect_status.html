@@ -1,0 +1,16 @@
+{% if running %}
+<p class="collect-state running" hx-get="{{ status_url or '/usage/collect/status' }}" hx-trigger="every 3s" hx-target="this" hx-swap="outerHTML">
+  {% if not started %}Já havia uma coleta em andamento. {% endif %}Coletando… a página atualiza sozinha.
+</p>
+{% elif cooldown %}
+<p class="collect-state">Uma coleta manual foi feita há menos de 15 minutos. Aguarde para coletar de novo.</p>
+{% elif job %}
+<p class="collect-state">
+  Última coleta: {{ job.started_at | date_br }} ·
+  <span class="status status-{{ job.status }}">{{ job.status | status_br }}</span>
+  {% if job.error and principal and principal.role == 'lab_staff' %}<br><span class="error-text">{{ job.error }}</span>
+  {% elif job.error %}<br><span class="error-text">A coleta não foi concluída. A equipe da LAB vê o detalhe.</span>{% endif %}
+</p>
+{% else %}
+<p class="collect-state">Nenhuma coleta registrada.</p>
+{% endif %}

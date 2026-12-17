@@ -1,0 +1,121 @@
+{% extends "base.html" %}
+{% block title %}{{ ctx.name }}{% endblock %}
+{% block content %}
+{% include "usage/_concealed.html" %}
+<section class="page-head">
+  <div>
+    <h1>Uso do plano</h1>
+    <p class="muted">Data de referência dos relatórios: <strong>{{ data.report_date | date_br }}</strong>
+      · inativo = sem atividade há mais de {{ ctx.inactive_days }} dias
+      · "só recebe" = recebeu e-mails, mas a Microsoft não registrou leitura nem envio</p>
+  </div>
+  <div class="collect">
+    <button class="btn" hx-post="/usage/collect" hx-target="#collect-status" hx-swap="innerHTML">Coletar agora</button>
+    <div id="collect-status">{% with job=data.last_job, running=false, started=false %}{% include "usage/_collect_status.html" %}{% endwith %}</div>
+  </div>
+</section>
+
+<section class="kpis">
+  <article class="kpi kpi-lead">
+    <span class="kpi-label">Licenças</span>
+    <span class="kpi-value">{{ data.licenses.assigned }}<small>/ {{ data.licenses.purchased }}</small></span>
+    <span class="kpi-note">atribuídas / compradas{% if data.licenses.purchased > data.licenses.assigned %} · {{ data.licenses.purchased - data.licenses.assigned }} livres{% endif %}</span>
+  </article>
+  <article class="kpi">
+    <span class="kpi-label">Ativos em 7 dias</span>
+    <span class="kpi-value">{{ data.active_7 }}</span>
+    <span class="kpi-note">de {{ data.total_users }} usuários</span>
+  </article>
+  <article class="kpi">
+    <span class="kpi-label">Ativos em 30 dias</span>
+    <span class="kpi-value">{{ data.active_30 }}</span>
+    <span class="kpi-note">de {{ data.total_users }} usuários</span>
+  </article>
+  <article class="kpi kpi-alert">
+    <span class="kpi-label">Inativos</span>
+    <span class="kpi-value">{{ data.inactive }}</span>
+    <span class="kpi-note"><a href="/usage/users?status=Inativo">ver lista</a>{% if data.receive_only %} · <a href="/usage/users?status=S%C3%B3%20recebe">+ {{ data.receive_only }} só recebe{{ 'm' if data.receive_only > 1 }}</a>{% endif %}</span>
+  </article>
+</section>
+
+<section class="panel env">
+  <h2>Situação do ambiente</h2>
+  <div class="kpis kpis-compact">
+    <a class="kpi kpi-link{{ ' kpi-bad' if env.alerts_critical else '' }}" href="/health">
+      <span class="kpi-label">Alertas abertos</span>
+      <span class="kpi-value">{{ env.alerts_total }}</span>
+      <span class="kpi-note">{{ env.alerts_critical }} crítico(s) · {{ env.alerts_warning }} de atenção</span>
+    </a>
+    <a class="kpi kpi-link{{ ' kpi-alert' if env.sharepoint and env.sharepoint.ratio >= 0.8 else '' }}" href="/health">
+      <span class="kpi-label">SharePoint</span>
+      <span class="kpi-value">{{ env.sharepoint.ratio | pct if env.sharepoint else "—" }}</span>
+      <span class="kpi-note">{{ (env.sharepoint.used | bytes_br) ~ " de " ~ (env.sharepoint.quota | bytes_br) if env.sharepoint else "sem coleta" }}</span>
+    </a>
+    <a class="kpi kpi-link{{ ' kpi-alert' if env.mailboxes_near_limit else '' }}" href="/health">
+      <span class="kpi-label">Caixas perto do limite</span>
+      <span class="kpi-value">{{ env.mailboxes_near_limit if env.mailboxes_near_limit is not none else "—" }}</span>
+      <span class="kpi-note">90% ou mais do limite de envio</span>
+    </a>
+    {% set sec = env.security %}
+    <a class="kpi kpi-link{{ ' kpi-bad' if sec.security_defaults is false else '' }}" href="/security">
+      <span class="kpi-label">Padrões de segurança</span>
+      <span class="kpi-value{{ ' kpi-word' if sec.security_defaults is not none }}">{{ "—" if sec.security_defaults is none else ("Ligados" if sec.security_defaults else "Desligados") }}</span>
+      <span class="kpi-note">MFA para todos</span>
+    </a>
+    <a class="kpi kpi-link" href="/security">
+      <span class="kpi-label">Secure Score</span>
+      <span class="kpi-value">{{ sec.score.ratio | pct if sec.score else "—" }}</span>
+      <span class="kpi-note">{{ ("%.0f" | format(sec.score.current)) ~ " de " ~ ("%.0f" | format(sec.score.maximum)) ~ " pontos" if sec.score else "sem coleta" }}</span>
+    </a>
+    <a class="kpi kpi-link{{ ' kpi-alert' if sec.global_admins is not none and (sec.global_admins < 2 or sec.global_admins > 4) else '' }}" href="/security">
+      <span class="kpi-label">Admins globais</span>
+      <span class="kpi-value">{{ sec.global_admins if sec.global_admins is not none else "—" }}</span>
+      <span class="kpi-note">recomendado: 2 a 4</span>
+    </a>
+    <a class="kpi kpi-link{{ ' kpi-bad' if sec.external_forwarding else '' }}" href="/security">
+      <span class="kpi-label">Encaminhamento externo</span>
+      <span class="kpi-value">{{ sec.external_forwarding if sec.external_forwarding is not none else "—" }}</span>
+      <span class="kpi-note">regras ativas para fora</span>
+    </a>
+    <a class="kpi kpi-link{{ ' kpi-alert' if sec.failures_7d else '' }}" href="/security">
+      <span class="kpi-label">Falhas de login</span>
+      <span class="kpi-value">{{ sec.failures_7d if sec.failures_7d is not none else "—" }}</span>
+      <span class="kpi-note">últimos 7 dias</span>
+    </a>
+    <a class="kpi kpi-link{{ ' kpi-alert' if sec.services_down else '' }}" href="/security">
+      <span class="kpi-label">Serviços Microsoft</span>
+      <span class="kpi-value{{ ' kpi-word' if sec.services_down == 0 }}">{{ "—" if sec.services_down is none else ("Normais" if sec.services_down == 0 else sec.services_down) }}</span>
+      <span class="kpi-note">{{ "com problema agora" if sec.services_down else "status dos serviços" }}</span>
+    </a>
+    <a class="kpi kpi-link" href="/audit">
+      <span class="kpi-label">Movimentação de arquivos</span>
+      <span class="kpi-value">{{ env.file_events_7d }}</span>
+      <span class="kpi-note">eventos nos últimos 7 dias</span>
+    </a>
+  </div>
+</section>
+
+<section class="panel">
+  <h2>Assinaturas</h2>
+  <p class="muted">Posição de {{ data.licenses.snapshot_date | date_br }}. SKUs gratuitos com 10.000+ unidades não entram no total.</p>
+  {% if ai_enabled and (data.inactive or data.receive_only) %}
+  <div class="ai-action"><button class="btn ghost small" type="button" hx-post="/ai/licenses"
+    hx-target="#ai-licenses" hx-swap="innerHTML" hx-disabled-elt="this" hx-indicator="#ai-licenses-wait">Analisar licenças e contas sem atividade com IA</button>
+    <span id="ai-licenses-wait" class="ai-wait htmx-indicator">Analisando… pode levar até um minuto.</span></div>
+  <div id="ai-licenses" class="ai-slot" aria-live="polite"></div>
+  {% endif %}
+  <div class="table-wrap">
+  <table class="data">
+    <thead><tr><th>SKU</th><th class="num">Compradas</th><th class="num">Atribuídas</th><th class="num">Suspensas</th><th>Status</th></tr></thead>
+    <tbody>
+    {% for sku in data.licenses.skus %}
+      <tr><td>{{ sku.sku_part_number }}</td><td class="num">{{ sku.purchased }}</td><td class="num">{{ sku.assigned }}</td>
+        <td class="num">{{ sku.suspended }}</td><td>{{ sku.capability_status or "—" }}</td></tr>
+    {% else %}
+      <tr><td colspan="5" class="empty">Sem dados de licença. Rode uma coleta.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% endblock %}

@@ -1,0 +1,27 @@
+<section class="page-head">
+  <div>
+    <h1>{{ heading }}</h1>
+    <p class="muted">Montado a partir do log de auditoria do Microsoft Purview{% if oldest_event %} (eventos desde
+      <strong>{{ oldest_event | date_br }}</strong>){% endif %}, coletado até <strong>{{ covered_until | date_br if covered_until else "—" }}</strong>.
+      Mostra o que mudou nos últimos 180 dias; permissões mais antigas ou herdadas do site não aparecem.
+      {% if principal and principal.role == 'lab_staff' %}Para conceder ou remover acesso a pastas, use <a href="/permissions/folders">Acesso a pastas</a>.{% endif %}</p>
+    <nav class="subnav" aria-label="Seções de permissões">
+      <a href="/permissions" {% if section == 'overview' %}aria-current="page"{% endif %}>Visão geral</a>
+      <a href="/permissions/history" {% if section == 'history' %}aria-current="page"{% endif %}>Histórico</a>
+      {% if principal and principal.role == 'lab_staff' %}<a href="/permissions/folders">Acesso a pastas</a>{% endif %}
+    </nav>
+  </div>
+  <div class="collect">
+    <button class="btn" hx-post="/permissions/collect" hx-target="#collect-status" hx-swap="innerHTML">Coletar agora</button>
+    <div id="collect-status">{% with job=last_job, running=false, started=false, status_url='/permissions/collect/status' %}{% include "usage/_collect_status.html" %}{% endwith %}</div>
+  </div>
+</section>
+{% if principal and principal.role == 'lab_staff' and last_job %}
+  {% if last_job.status == 'skipped' %}<div class="alert" role="status">{{ missing_permission }}</div>{% endif %}
+  {% set d = last_job.details or {} %}
+  {% if d.get('groups_skipped') or d.get('events_skipped') %}
+  <div class="alert" role="status">Coleta parcial: {{ d.get('groups_skipped') or '' }}{% if d.get('groups_skipped') and d.get('events_skipped') %}; {% endif %}{{ d.get('events_skipped') or '' }}.</div>
+  {% endif %}
+  {% if d.get('groups_not_updated') %}<div class="alert" role="status">Membros não atualizados nesta coleta (erro do Microsoft Graph) em {{ d.groups_not_updated | length }} grupo(s); a lista anterior foi mantida.</div>{% endif %}
+  {% if d.get('missing_groups') %}<div class="alert" role="status">Grupo(s) de setor não encontrados no Entra: {{ d.missing_groups | join(', ') }}. Revise em <a href="/admin">Configurações</a>.</div>{% endif %}
+{% endif %}

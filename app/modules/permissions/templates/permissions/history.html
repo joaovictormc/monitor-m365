@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Histórico de permissões · {{ ctx.name }}{% endblock %}
+{% block content %}
+{% with heading="Histórico de permissões", section="history" %}{% include "permissions/_head.html" %}{% endwith %}
+
+<form class="filters" hx-get="/permissions/history" hx-target="#history-table" hx-trigger="change, submit" hx-push-url="true">
+  <label>De <input type="date" name="start" value="{{ filters.start.isoformat() }}"></label>
+  <label>Até <input type="date" name="end" value="{{ filters.end.isoformat() }}"></label>
+  <label>Categoria
+    <select name="category">
+      <option value="">Todas</option>
+      {% for c, label in category_labels.items() %}<option value="{{ c }}" {% if filters.category == c %}selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Busca <input type="search" name="q" value="{{ filters.q }}" maxlength="200" placeholder="item, pessoa ou grupo"></label>
+  <button class="btn ghost" type="submit">Filtrar</button>
+</form>
+<div id="history-table">{% include "permissions/_history_table.html" %}</div>
+{% endblock %}

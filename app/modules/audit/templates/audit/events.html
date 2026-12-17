@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}Arquivos · {{ ctx.name }}{% endblock %}
+{% block content %}
+<section class="page-head">
+  <div>
+    <h1>Movimentação de arquivos e pastas</h1>
+    <p class="muted">Log de auditoria do Microsoft Purview, coletado até
+      <strong>{{ covered_until | date_br if covered_until else "—" }}</strong>. A Microsoft guarda 180 dias e não repete
+      o mesmo evento do mesmo usuário no mesmo arquivo por 5 minutos. Visitas a páginas do SharePoint (.aspx) não entram.</p>
+  </div>
+  <div class="collect">
+    <button class="btn" hx-post="/audit/collect" hx-target="#collect-status" hx-swap="innerHTML">Coletar agora</button>
+    <div id="collect-status">{% with job=last_job, running=false, started=false, status_url='/audit/collect/status' %}{% include "usage/_collect_status.html" %}{% endwith %}</div>
+  </div>
+</section>
+
+{% if last_job and last_job.status == 'skipped' and principal and principal.role == 'lab_staff' %}
+<div class="alert" role="status">{{ missing_permission }}</div>
+{% endif %}
+{% set outside = (last_job.details or {}).get('outside_sites') if last_job and last_job.status == 'success' else none %}
+{% if outside and principal and principal.role == 'lab_staff' %}
+<div class="alert" role="status">
+  Na última coleta, {{ last_job.details.outside_monitored_sites }} evento(s) ficaram de fora por não serem dos sites monitorados:
+  <ul class="mono small">{% for site, n in outside.items() %}<li>{{ site }} ({{ n }})</li>{% endfor %}</ul>
+  Se algum deles deveria entrar, inclua-o em <a href="/admin">Configurações</a>: a próxima coleta busca o período de novo.
+</div>
+{% endif %}
+
+<form class="filters" hx-get="/audit" hx-target="#events-table" hx-trigger="change, submit" hx-push-url="true">
+  <label>De <input type="date" name="start" value="{{ filters.start.isoformat() }}"></label>
+  <label>Até <input type="date" name="end" value="{{ filters.end.isoformat() }}"></label>
+  <label>Ação
+    <select name="action">
+      <option value="">Todas</option>
+      {% for a, label in action_labels.items() %}<option value="{{ a }}" {% if filters.action == a %}selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Usuário
+    <select name="user">
+      <option value="">Todos</option>
+      {% for u in options.users %}<option value="{{ u }}" {% if filters.user == u %}selected{% endif %}>{{ u }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Biblioteca (setor)
+    <select name="library">
+      <option value="">Todas</option>
+      {% for l in options.libraries %}<option value="{{ l }}" {% if filters.library == l %}selected{% endif %}>{{ library_titles.get(l, l) }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Empresa
+    <select name="company">
+      <option value="">Todas</option>
+      {% for c in options.companies %}<option value="{{ c }}" {% if filters.company == c %}selected{% endif %}>{{ c }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Ano
+    <select name="year">
+      <option value="">Todos</option>
+      {% for y in options.years %}<option value="{{ y }}" {% if filters.year == y %}selected{% endif %}>{{ y }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Nome <input type="search" name="q" value="{{ filters.q }}" maxlength="200" placeholder="parte do nome"></label>
+  <button class="btn ghost" type="submit">Filtrar</button>
+</form>
+
+<div id="events-table">
+  {% include "audit/_events_table.html" %}
+</div>
+{% endblock %}

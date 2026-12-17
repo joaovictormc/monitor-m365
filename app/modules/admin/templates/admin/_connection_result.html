@@ -1,0 +1,8 @@
+<div class="result {{ 'result-ok' if result.ok else 'result-fail' }}" role="status">
+  <strong>{{ "Conexão OK" if result.ok else "Falha na conexão" }}</strong>
+  <p>{{ result.message }}</p>
+  {% if not result.ok %}
+  <p class="muted">Confira se o consentimento de administrador foi concedido no registro do app e se TENANT_ID e CLIENT_ID do .env estão corretos.
+    Permissões necessárias: Reports.Read.All e LicenseAssignment.Read.All (aplicativo).</p>
+  {% endif %}
+</div>

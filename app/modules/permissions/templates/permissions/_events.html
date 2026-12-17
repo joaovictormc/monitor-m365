@@ -1,0 +1,22 @@
+<div class="table-wrap">
+<table class="data">
+  <thead><tr><th>Data e hora</th><th>Ação</th><th>Quem fez</th><th>Item</th><th>Para quem</th><th>Permissão</th></tr></thead>
+  <tbody>
+  {% for e in rows %}
+    <tr>
+      <td class="date">{{ e.occurred_at | date_br }}</td>
+      <td><span class="pill cat-{{ category_of.get(e.operation, 'outro') }}">{{ labels.get(e.operation, e.operation) }}</span></td>
+      <td class="mono small">{{ e.user_upn or "—" }}</td>
+      <td><span class="muted small">{{ item_types.get(e.item_type, e.item_type or '') }}</span>
+        <a href="/permissions/events/{{ e.id }}" title="{{ e.object_id }}">{{ e.item_name or e.item_path or e.site_url or e.object_id }}</a>
+        {% if e.item_path and e.item_path != e.item_name %}<br><span class="mono small muted">{{ e.item_path }}</span>{% endif %}</td>
+      <td>{{ target_label(e.target_name) or e.sharepoint_group or "—" }}{% if e.target_type %}<br><span class="muted small">{{ target_types.get(e.target_type, e.target_type) }}</span>{% endif %}
+        {% if e.sharepoint_group and e.target_name %}<br><span class="muted small">grupo {{ e.sharepoint_group }}</span>{% endif %}</td>
+      <td>{{ e.permission or "—" }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="6" class="empty">Nenhum evento para os filtros escolhidos.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>

@@ -1,0 +1,29 @@
+<div class="ai-box" id="ai-licenses-box">
+{% if error %}
+  <p class="error-text">{{ error }}</p>
+{% elif review %}
+  <p class="ai-label">Análise da IA: licenças e contas sem atividade</p>
+  <p><strong>{{ review.overview }}</strong></p>
+  {% if review.items %}
+  <div class="table-wrap">
+  <table class="data">
+    <thead><tr><th>Conta</th><th>O que fazer</th><th>Por quê</th></tr></thead>
+    <tbody>
+    {% for i in review.items %}
+      <tr><td>{{ i.account }}</td>
+        <td>{% if i.action == 'liberar_licenca' %}<span class="tag warn">Liberar licença</span>
+          {% elif i.action == 'manter' %}<span class="tag">Manter</span>
+          {% else %}<span class="tag">Verificar</span>{% endif %}</td>
+        <td>{{ i.reason }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+  {% if review.savings %}<p>{{ review.savings }}</p>{% endif %}
+  <p class="muted small">Gerada por IA{% if created_at %} em {{ created_at | date_br }}{% endif %}{% if model %} ({{ model }}){% endif %}.
+    É uma sugestão: confira com o gestor antes de liberar qualquer licença. O painel não altera nada. E-mails e nomes são trocados por códigos antes do envio.
+    <button class="btn ghost small" type="button" hx-post="/ai/licenses" hx-vals='{"force": "1"}'
+      hx-target="#ai-licenses" hx-swap="innerHTML">Analisar de novo</button></p>
+{% endif %}
+</div>

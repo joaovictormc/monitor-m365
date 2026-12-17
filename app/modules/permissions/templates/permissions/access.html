@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Acessos atuais · {{ event.item_name or "Item" }} · {{ ctx.name }}{% endblock %}
+{% block content %}
+<section class="page-head">
+  <div>
+    <nav class="breadcrumb" aria-label="Caminho"><a href="/permissions">Permissões</a><a href="/permissions/events/{{ event.id }}">Histórico do item</a></nav>
+    <h1>Acessos atuais · {{ event.item_name or event.item_path }}</h1>
+    <dl class="facts">
+      <dt>Tipo</dt><dd>{{ item_types.get(event.item_type, event.item_type or "—") }}</dd>
+      <dt>Caminho</dt><dd class="mono small">{{ event.item_path or "—" }}</dd>
+      <dt>Site</dt><dd class="mono small">{{ event.site_url or "—" }}</dd>
+    </dl>
+    <p class="muted small">Lido agora do Microsoft 365 com a sua conta. Proprietários do site veem todos os acessos;
+      outras contas veem só os que se aplicam a elas. A remoção é feita em seu nome e fica registrada.</p>
+  </div>
+</section>
+{% include "permissions/_access.html" %}
+{% endblock %}

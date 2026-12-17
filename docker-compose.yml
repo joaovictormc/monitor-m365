@@ -1,0 +1,48 @@
+# Instalação de UM cliente. O HTTPS é feito pelo Nginx Proxy Manager (NPM) do servidor, que encaminha
+# o subdomínio para este app pela rede Docker compartilhada ${PROXY_NETWORK}. O app e o banco não publicam portas.
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?defina POSTGRES_USER no .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env}
+      POSTGRES_DB: ${POSTGRES_DB:-monitor}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [internal]
+
+  app:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      # O uvicorn só confia em X-Forwarded-For/Proto vindo da rede do NPM (aceita IP ou faixa CIDR).
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:?defina FORWARDED_ALLOW_IPS no .env (faixa da rede do NPM)}
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      # Certificado em arquivo (CERT_SOURCE=file) e segredos. Ficam fora do repositório, em ./secrets no servidor.
+      - ./secrets:/run/secrets:ro
+    networks:
+      internal:
+      proxy:
+        # Nome que vai no campo "Forward Hostname" do NPM. Use um nome diferente por cliente.
+        aliases:
+          - ${APP_ALIAS:-monitor-app}
+
+volumes:
+  pgdata:
+
+networks:
+  internal:
+  proxy:
+    # Rede onde o NPM já está. Para descobrir o nome: docker inspect <container do NPM> --format '{{json .NetworkSettings.Networks}}'
+    name: ${PROXY_NETWORK:?defina PROXY_NETWORK no .env (rede Docker do NPM)}
+    external: true

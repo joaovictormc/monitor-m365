@@ -1,0 +1,43 @@
+{% macro sort_link(key, label) -%}
+  {%- set active = filters.sort == key -%}
+  {%- set next_order = 'desc' if active and filters.order == 'asc' else 'asc' -%}
+  {%- set qs = 'department=' ~ (filters.department | urlencode) ~ '&status=' ~ (filters.status | urlencode) ~ '&sort=' ~ key ~ '&order=' ~ next_order -%}
+  <a href="/usage/users?{{ qs }}" hx-get="/usage/users?{{ qs }}" hx-target="#users-table" hx-push-url="true"
+     class="sort{% if active %} is-active {{ filters.order }}{% endif %}">{{ label }}</a>
+{%- endmacro %}
+{%- set export_qs = 'department=' ~ (filters.department | urlencode) ~ '&status=' ~ (filters.status | urlencode) ~ '&sort=' ~ filters.sort ~ '&order=' ~ filters.order -%}
+<div class="table-tools">
+  <span class="muted">{{ rows | length }} de {{ total }} usuários · referência {{ report_date | date_br }}</span>
+  <a class="btn ghost" href="/usage/users.xlsx?{{ export_qs }}">Exportar Excel</a>
+</div>
+<div class="table-wrap">
+<table class="data">
+  <thead>
+    <tr class="group-row">
+      <th colspan="3"></th>
+      <th colspan="{{ services | length }}" class="group">Última atividade</th>
+      <th></th>
+    </tr>
+    <tr>
+      <th>{{ sort_link('name', 'Nome') }}</th>
+      <th>{{ sort_link('email', 'E-mail') }}</th>
+      <th>{{ sort_link('department', 'Setor') }}</th>
+      {% for s in services %}<th>{{ sort_link(s ~ '_last', service_labels[s]) }}</th>{% endfor %}
+      <th>{{ sort_link('status', 'Situação') }}</th>
+    </tr>
+  </thead>
+  <tbody>
+  {% for r in rows %}
+    <tr>
+      <td><a href="/usage/users/{{ r.id }}">{{ r.name }}</a></td>
+      <td class="mono">{{ r.email }}</td>
+      <td>{{ r.department or "—" }}</td>
+      {% for s in services %}<td class="date">{{ r.last[s] | date_br }}</td>{% endfor %}
+      <td><span class="pill {{ {'Inativo': 'pill-off', 'Só recebe': 'pill-info'}.get(r.status, 'pill-on') }}"{% if r.status == 'Só recebe' %} title="Recebeu {{ r.received }} e-mails no período, sem leitura nem envio registrados pela Microsoft"{% endif %}>{{ r.status }}</span></td>
+    </tr>
+  {% else %}
+    <tr><td colspan="8" class="empty">Nenhum usuário para os filtros escolhidos.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>

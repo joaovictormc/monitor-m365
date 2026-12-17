@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}Permissões · {{ ctx.name }}{% endblock %}
+{% block content %}
+{% with heading="Quem tem acesso a quê", section="overview" %}{% include "permissions/_head.html" %}{% endwith %}
+
+<section class="panel">
+  <h2>Grupos de setor</h2>
+  {% if groups %}
+  <div class="table-wrap">
+  <table class="data">
+    <thead><tr><th>Grupo</th><th>Tipo</th><th class="num">Membros</th><th class="num">Entraram (90 dias)</th><th class="num">Saíram (90 dias)</th></tr></thead>
+    <tbody>
+    {% for g in groups %}
+      <tr><td><a href="/permissions/groups/{{ g.group.id }}">{{ g.group.display_name }}</a>{% if g.group.missing %} <span class="tag warn">não encontrado</span>{% endif %}</td>
+        <td>{{ group_kinds.get(g.group.group_kind, g.group.group_kind) }}</td>
+        <td class="num">{{ g.members }}</td><td class="num">{{ g.joined_recently }}</td><td class="num">{{ g.left_recently }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+  <p class="muted">Nenhum grupo de setor escolhido.{% if principal and principal.role == 'lab_staff' %} Escolha os grupos em <a href="/admin">Configurações</a>.{% endif %}</p>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <h2>Acesso por biblioteca</h2>
+  <p class="muted small">Acessos dados ou removidos diretamente na biblioteca dentro do período do log.</p>
+  {% set many_sites = (libraries | map(attribute='site_url') | unique | list | length) > 1 %}
+  {% for lib in libraries %}
+  <article class="library">
+    <h3>{{ lib.library }}{% if renamed(lib.address, lib.library) %} <span class="muted small">endereço /{{ lib.address }}</span>{% endif %}{% if many_sites %} <span class="muted small mono">{{ lib.site_url }}</span>{% endif %}
+      {% if lib.inheritance == 'separada' %}<span class="tag warn" title="desde {{ lib.inheritance_at | date_br }}">permissões próprias</span>
+      {% elif lib.inheritance == 'herdando' %}<span class="tag">herda do site</span>{% endif %}</h3>
+    {% if lib.grants %}
+    <ul class="grants">
+      {% for g in lib.grants %}
+      <li class="{{ 'on' if g.active else 'off' }}"><strong>{{ g.target }}</strong>
+        <span class="muted small">{{ target_types.get(g.target_type, g.target_type or '') }}</span>
+        {% if g.active %}<span class="pill pill-on">{{ g.permission or 'acesso' }}</span>{% else %}<span class="pill act-excluiu">removido</span>{% endif %}
+        <span class="muted small">{{ g.changed_at | date_br }}{% if g.changed_by %} · {{ g.changed_by }}{% endif %}</span></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </article>
+  {% else %}
+  <p class="muted">Nenhuma mudança de permissão em bibliotecas no período coletado.</p>
+  {% endfor %}
+</section>
+
+<section class="panel">
+  <h2>Exceções em pastas e arquivos</h2>
+  <p class="muted small">Itens com permissões próprias, acesso direto, link ou convite. "Desfeita" quando o item voltou a herdar, o acesso foi removido, o link foi apagado ou o convite cancelado.</p>
+  <form class="filters" hx-get="/permissions" hx-target="#exceptions" hx-trigger="change" hx-push-url="true">
+    <label>Situação
+      <select name="status">
+        <option value="ativas" {% if status == 'ativas' %}selected{% endif %}>Ativas</option>
+        <option value="todas" {% if status == 'todas' %}selected{% endif %}>Todas</option>
+      </select>
+    </label>
+    <label>Biblioteca
+      <select name="library">
+        <option value="">Todas</option>
+        {% for l in library_names %}<option value="{{ l }}" {% if library == l %}selected{% endif %}>{{ l }}</option>{% endfor %}
+      </select>
+    </label>
+  </form>
+  <div id="exceptions">{% include "permissions/_exceptions.html" %}</div>
+</section>
+{% endblock %}

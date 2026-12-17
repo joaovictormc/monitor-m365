@@ -1,0 +1,207 @@
+{% extends "base.html" %}
+{% block title %}Saúde do ambiente{% endblock %}
+{% macro meter(ratio) -%}
+{%- if ratio is not none -%}
+<meter class="usage" min="0" max="1" low="0.8" high="0.9" optimum="0" value="{{ [ratio, 1] | min }}" title="{{ ratio | pct }} usado">{{ ratio | pct }}</meter>
+{%- endif -%}
+{%- endmacro %}
+{% macro usage_rows(rows) -%}
+{% for r in rows %}
+  <tr><td>{{ r.label }}{% if r.detail %}<br><span class="mono small">{{ r.detail }}</span>{% endif %}</td>
+    <td class="num nowrap">{{ r.used | bytes_br }}<br><span class="muted small">de {{ r.limit | bytes_br }}</span></td>
+    <td class="usage-cell">{{ meter(r.ratio) }} <span class="small">{{ r.ratio | pct }}</span></td></tr>
+{% endfor %}
+{%- endmacro %}
+{% macro usage_table(rows, first_column, noun) -%}
+<div class="table-wrap">
+<table class="data compact">
+  <thead><tr><th>{{ first_column }}</th><th class="num">Usado</th><th>Uso</th></tr></thead>
+  <tbody>{{ usage_rows(rows[:top_rows]) }}</tbody>
+</table>
+</div>
+{% if rows | length > top_rows %}
+<details class="more">
+  <summary>Ver as outras {{ rows | length - top_rows }} {{ noun }}</summary>
+  <div class="table-wrap">
+  <table class="data compact"><tbody>{{ usage_rows(rows[top_rows:]) }}</tbody></table>
+  </div>
+</details>
+{% endif %}
+{%- endmacro %}
+{% macro site_rows(rows) -%}
+{% for s in rows %}
+  <tr><td>{{ s.label }}{% if s.detail %}<br><span class="mono small">{{ s.detail }}</span>{% endif %}</td>
+    <td class="num nowrap">{{ s.used | bytes_br }}</td><td>{{ s.last_activity | date_br if s.last_activity else "—" }}</td></tr>
+{% endfor %}
+{%- endmacro %}
+{% set top_rows = 8 %}
+{% block content %}
+<section class="page-head">
+  <div>
+    <h1>Saúde do ambiente</h1>
+    <p class="muted">Data de referência dos relatórios: <strong>{{ data.report_date | date_br if data.report_date else "sem coleta" }}</strong>
+      · armazenamento, licenças e contas</p>
+  </div>
+  <div class="collect">
+    <button class="btn" hx-post="/health/collect" hx-target="#collect-status" hx-swap="innerHTML">Coletar agora</button>
+    <div id="collect-status">{% with job=data.last_job, running=false, started=false %}{% include "usage/_collect_status.html" %}{% endwith %}</div>
+  </div>
+</section>
+
+<section class="kpis">
+  <article class="kpi kpi-lead">
+    <span class="kpi-label">Alertas abertos</span>
+    <span class="kpi-value">{{ data.alerts | length }}</span>
+    <span class="kpi-note">{{ data.alerts | selectattr('severity', 'equalto', 'critical') | list | length }} crítico(s)</span>
+  </article>
+  <article class="kpi">
+    <span class="kpi-label">SharePoint</span>
+    {% if data.sharepoint %}
+    <span class="kpi-value">{{ data.sharepoint.ratio | pct }}</span>
+    <span class="kpi-note">{{ data.sharepoint.used | bytes_br }} de {{ data.sharepoint.quota | bytes_br }}</span>
+    {% else %}<span class="kpi-value">—</span><span class="kpi-note">sem coleta</span>{% endif %}
+  </article>
+  <article class="kpi">
+    <span class="kpi-label">Licenças sem uso</span>
+    <span class="kpi-value">{{ data.free_licenses }}</span>
+    <span class="kpi-note">compradas e não atribuídas</span>
+  </article>
+  <article class="kpi">
+    <span class="kpi-label">Convidados</span>
+    <span class="kpi-value">{{ data.guests | length if data.accounts_loaded else "—" }}</span>
+    <span class="kpi-note">contas externas no ambiente</span>
+  </article>
+</section>
+
+<section class="panel">
+  <h2>Alertas abertos</h2>
+  {% if data.alerts %}
+  <div class="table-wrap">
+  <table class="data">
+    <thead><tr><th>Gravidade</th><th>Alerta</th><th>Área</th><th>Desde</th></tr></thead>
+    <tbody>
+    {% for a in data.alerts %}
+      <tr><td><span class="pill sev-{{ a.severity }}">{{ severity_labels[a.severity] }}</span></td>
+        <td><strong>{{ a.title }}</strong><br><span class="muted small">{{ a.detail }}</span>
+          {% if ai_enabled %}
+          <div class="ai-action"><button class="btn ghost small" type="button" hx-post="/ai/alerts/{{ a.id }}"
+            hx-target="#ai-{{ a.id }}" hx-swap="innerHTML" hx-disabled-elt="this"
+            hx-indicator="#ai-wait-{{ a.id }}">Analisar com IA</button>
+            <span id="ai-wait-{{ a.id }}" class="ai-wait htmx-indicator">Analisando… pode levar até um minuto.</span></div>
+          <div id="ai-{{ a.id }}" class="ai-slot" aria-live="polite"></div>
+          {% endif %}</td>
+        <td>{{ category_labels.get(a.category, a.category) }}</td>
+        <td>{{ a.first_seen_at | date_br }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+  <p class="muted">Nenhum alerta aberto.</p>
+  {% endif %}
+  {% if data.last_email and ctx.principal.is_lab_staff %}
+  <p class="muted small">Último envio por e-mail: {{ data.last_email.started_at | date_br }} ·
+    <span class="status status-{{ data.last_email.status }}">{{ data.last_email.status | status_br }}</span>
+    {{ data.last_email.details.get('mensagem', '') }}</p>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <h2>Sites do SharePoint</h2>
+  {% if data.sharepoint %}
+  <p class="usage-line">{{ meter(data.sharepoint.ratio) }} <strong>{{ data.sharepoint.used | bytes_br }}</strong> de
+    {{ data.sharepoint.quota | bytes_br }} <span class="muted small">· cota de 1 TB + 10 GB por licença comprada
+    ({{ data.sharepoint.licenses }}){% if data.sharepoint.estimated %}, estimada: nenhum plano com SharePoint
+    reconhecido nas assinaturas{% endif %}</span></p>
+  {% endif %}
+  {% if data.sites %}
+  <div class="table-wrap">
+  <table class="data compact">
+    <thead><tr><th>Site</th><th class="num">Usado</th><th>Última atividade</th></tr></thead>
+    <tbody>{{ site_rows(data.sites[:top_rows]) }}</tbody>
+  </table>
+  </div>
+  {% if data.sites | length > top_rows %}
+  <details class="more">
+    <summary>Ver os outros {{ data.sites | length - top_rows }} sites</summary>
+    <div class="table-wrap"><table class="data compact"><tbody>{{ site_rows(data.sites[top_rows:]) }}</tbody></table></div>
+  </details>
+  {% endif %}
+  <p class="muted small">A Microsoft não informa o endereço de cada site nesses relatórios: o endereço aparece
+    para os sites que já têm eventos de auditoria; os demais mostram o nome do grupo dono.</p>
+  {% else %}<p class="muted">Sem dados.</p>{% endif %}
+</section>
+
+<div class="split">
+<section class="panel">
+  <h2>Caixas de e-mail</h2>
+  <p class="muted small">Maiores primeiro. Ao atingir o limite de envio, a caixa deixa de enviar.</p>
+  {% if data.mailboxes %}
+  {{ usage_table(data.mailboxes, "Caixa", "caixas") }}
+  {% else %}<p class="muted">Sem dados. Clique em "Coletar agora".</p>{% endif %}
+</section>
+
+<section class="panel">
+  <h2>OneDrive</h2>
+  <p class="muted small">Maiores primeiro, em relação à cota de cada conta.</p>
+  {% if data.onedrives %}
+  {{ usage_table(data.onedrives, "Dono", "contas") }}
+  {% else %}<p class="muted">Sem dados.</p>{% endif %}
+</section>
+</div>
+
+<section class="panel">
+  <h2>Contas</h2>
+  {% if not data.accounts_loaded %}
+  <p class="muted">Sem dados de contas. Exige User.Read.All (aplicativo), a mesma permissão do setor.</p>
+  {% else %}
+  <div class="split">
+    <div>
+      <h3>Bloqueadas com licença</h3>
+      {% if data.blocked_licensed %}<ul class="grants">{% for a in data.blocked_licensed %}
+        <li><strong>{{ a.display_name or a.upn }}</strong> <span class="mono small">{{ a.upn }}</span> · {{ a.license_count }} licença(s)</li>{% endfor %}</ul>
+      {% else %}<p class="muted">Nenhuma.</p>{% endif %}
+      <h3>Senha sem troca há mais de {{ old_password_days }} dias</h3>
+      {% if data.old_passwords %}<ul class="grants">{% for a in data.old_passwords %}
+        <li><strong>{{ a.display_name or a.upn }}</strong> · trocada em {{ a.password_changed_at | date_br }}</li>{% endfor %}</ul>
+      {% else %}<p class="muted">Nenhuma.</p>{% endif %}
+      <p class="muted small">Informativo: com MFA ativo, a Microsoft não recomenda forçar troca periódica.</p>
+    </div>
+    <div>
+      <h3>Convidados externos</h3>
+      {% if data.guests %}<ul class="grants">{% for g in data.guests %}
+        <li><strong>{{ g.display_name or g.mail or g.upn }}</strong> <span class="mono small">{{ g.mail or g.upn }}</span>
+          <br><span class="muted small">convidado em {{ g.created_at | date_br if g.created_at else "—" }}{% if g.external_user_state == 'PendingAcceptance' %} · convite não aceito{% endif %}</span></li>{% endfor %}</ul>
+      {% else %}<p class="muted">Nenhum convidado.</p>{% endif %}
+    </div>
+  </div>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <h2>Como cada conta acessa o e-mail</h2>
+  <p class="muted small">Apps usados nos últimos 30 dias, segundo a Microsoft. Ajuda a entender contas que aparecem
+    como "Só recebe": se não há app, a Microsoft não registrou acesso.</p>
+  {% if data.email_apps %}
+  <ul class="app-counts">{% for app, n in data.app_counts %}<li><span class="tag">{{ app }}</span> {{ n }} conta{{ "s" if n > 1 }}</li>{% endfor %}</ul>
+  {% if data.without_app %}
+  <p><strong>{{ data.without_app | length }} conta{{ "s" if data.without_app | length > 1 }} sem acesso registrado:</strong>
+    {% for name, upn, _ in data.without_app %}{{ name }}{{ ", " if not loop.last }}{% endfor %}</p>
+  {% endif %}
+  <details class="more">
+    <summary>Ver os apps de cada conta</summary>
+    <div class="table-wrap">
+    <table class="data compact">
+      <thead><tr><th>Conta</th><th>Apps</th></tr></thead>
+      <tbody>
+      {% for name, upn, apps in data.email_apps %}
+        <tr><td>{{ name }}<br><span class="mono small">{{ upn }}</span></td>
+          <td>{% for app in apps %}<span class="tag">{{ app }}</span> {% else %}<span class="muted">nenhum acesso registrado</span>{% endfor %}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </details>
+  {% else %}<p class="muted">Sem dados.</p>{% endif %}
+</section>
+{% endblock %}

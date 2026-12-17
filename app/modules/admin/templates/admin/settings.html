@@ -1,0 +1,117 @@
+{% extends "base.html" %}
+{% block title %}Configurações{% endblock %}
+{% block content %}
+<section class="page-head">
+  <div>
+    <h1>Configurações</h1>
+    <p class="muted">{{ tenant.name }}</p>
+  </div>
+</section>
+
+<div class="split">
+<section class="panel">
+  <h2>Ajustes do painel</h2>
+  {% if errors %}
+  <div class="alert" role="alert"><ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>
+  {% endif %}
+  <form method="post" action="/admin" class="form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Dias sem atividade para "inativo"
+      <input name="inactive_days" type="number" min="1" max="180" value="{{ form.inactive_days or 30 }}">
+    </label>
+    <label>Sites monitorados (um por linha)
+      <textarea name="monitored_sites" rows="3" class="mono" placeholder="https://cliente.sharepoint.com/sites/Central">{{ form.monitored_sites or '' }}</textarea>
+      <small>Pode colar qualquer endereço do site: o app guarda a raiz (…/sites/Nome). A auditoria só guarda eventos destes sites. Ao mudar a lista, a próxima coleta de auditoria busca de novo o período inicial (padrão: 180 dias).</small>
+    </label>
+    <button class="btn" type="submit">Salvar</button>
+  </form>
+</section>
+
+<section class="panel">
+  <h2>Conexão com o Microsoft 365</h2>
+  <dl class="facts">
+    <dt>Tenant ID</dt><dd class="mono">{{ config.tenant_id }}</dd>
+    <dt>Client ID do app</dt><dd class="mono">{{ config.client_id }}</dd>
+    <dt>Grupo de gestores</dt><dd class="mono">{{ config.manager_group_id }}</dd>
+    <dt>Grupo de técnicos da LAB</dt><dd class="mono">{{ config.lab_staff_group_id }}</dd>
+    <dt>Redirect URI</dt><dd class="mono">{{ config.redirect_uri }}</dd>
+  </dl>
+  <p class="muted">Esses valores vêm do arquivo .env do servidor. Para mudá-los, edite o .env e reinicie o app.</p>
+  <p>Depois de conceder o consentimento de administrador em <strong>Entra &gt; Registros de aplicativo &gt;
+    Permissões de API</strong>, teste a conexão:</p>
+  <button class="btn" hx-post="/admin/test" hx-target="#connection-result">Testar conexão</button>
+  <div id="connection-result">
+    {% if tenant.last_connection_test_at %}
+      {% with result={'ok': tenant.last_connection_test_ok, 'message': tenant.last_connection_test_message} %}{% include "admin/_connection_result.html" %}{% endwith %}
+    {% endif %}
+  </div>
+  <p class="muted">Consentimento confirmado em: {{ tenant.consent_granted_at | date_br if tenant.consent_granted_at else "pendente" }}</p>
+</section>
+</div>
+
+<section class="panel" id="alertas">
+  <h2>Alertas por e-mail</h2>
+  <p class="muted">Resumo semanal ({{ digest_schedule }}) com os alertas abertos da tela Saúde. Alertas críticos
+    (ex.: caixa de e-mail cheia) saem no mesmo dia em que aparecem.</p>
+  {% if not smtp_configured %}
+  <div class="alert" role="status">SMTP não configurado no servidor: os alertas aparecem no painel, mas nenhum
+    e-mail é enviado. Preencha SMTP_HOST, SMTP_FROM e a senha no .env e reinicie o app.</div>
+  {% endif %}
+  {% if alert_errors %}
+  <div class="alert" role="alert"><ul>{% for e in alert_errors %}<li>{{ e }}</li>{% endfor %}</ul></div>
+  {% endif %}
+  <form method="post" action="/admin/alerts" class="form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label class="check"><input type="checkbox" name="alerts_enabled" {% if form.alerts_enabled %}checked{% endif %}>
+      Enviar alertas por e-mail para este cliente</label>
+    <div class="split">
+      <label>E-mails da LAB (um por linha)
+        <textarea name="alert_emails_lab" rows="3" class="mono" placeholder="suporte@lab...">{{ form.alert_emails_lab or '' }}</textarea>
+      </label>
+      <label>E-mails dos gestores do cliente (um por linha)
+        <textarea name="alert_emails_client" rows="3" class="mono" placeholder="gestor@cliente...">{{ form.alert_emails_client or '' }}</textarea>
+      </label>
+    </div>
+    <div class="inline-form">
+      <button class="btn" type="submit">Salvar destinatários</button>
+      <button class="btn ghost" type="button" hx-post="/admin/alerts/send" hx-target="#alerts-result"
+        hx-confirm="Enviar agora o resumo dos alertas abertos para os destinatários salvos?">Enviar resumo agora</button>
+    </div>
+  </form>
+  <div id="alerts-result"></div>
+  {% if last_email %}
+  <p class="muted small">Último envio: {{ last_email.started_at | date_br }} ·
+    <span class="status status-{{ last_email.status }}">{{ {'success': 'enviado', 'skipped': 'não enviado', 'error': 'falhou'}.get(last_email.status, last_email.status) }}</span>
+    {% if last_email.details and last_email.details.mensagem and last_email.status != 'success' %}· {{ last_email.details.mensagem }}{% endif %}</p>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <h2>Grupos de setor</h2>
+  <p class="muted">Grupos do Entra acompanhados na tela Permissões (membros e entradas e saídas). Exige
+    GroupMember.Read.All (aplicativo).</p>
+  {% if sector_groups %}
+  <ul class="grants">{% for g in sector_groups %}<li><strong>{{ g.display_name }}</strong>
+    <span class="muted small">{{ group_kinds.get(g.group_kind, g.group_kind) }}</span>{% if g.missing %} <span class="tag warn">não encontrado no Entra</span>{% endif %}</li>{% endfor %}</ul>
+  {% else %}
+  <p>Nenhum grupo escolhido.</p>
+  {% endif %}
+  <button class="btn ghost" hx-get="/admin/groups" hx-target="#sector-groups">Escolher grupos</button>
+  <div id="sector-groups"></div>
+</section>
+
+{% if history %}
+<section class="panel">
+  <h2>Alterações registradas</h2>
+  <table class="data compact">
+    <thead><tr><th>Quando</th><th>Quem</th><th>Ação</th><th>Detalhes</th></tr></thead>
+    <tbody>
+    {% for h in history %}
+      <tr><td>{{ h.created_at | date_br }}</td><td>{{ h.actor }}</td><td class="mono">{{ h.action }}</td>
+        <td class="mono small">{{ h.details | tojson }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+{% endblock %}

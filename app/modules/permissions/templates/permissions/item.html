@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}{{ event.item_name or "Item" }} · {{ ctx.name }}{% endblock %}
+{% block content %}
+<section class="page-head">
+  <div>
+    <nav class="breadcrumb" aria-label="Caminho"><a href="/permissions">Permissões</a><a href="/permissions/history">Histórico</a></nav>
+    <h1>{{ event.item_name or event.item_path or event.site_url or event.object_id }}</h1>
+    <dl class="facts">
+      <dt>Tipo</dt><dd>{{ item_types.get(event.item_type, event.item_type or "—") }}</dd>
+      <dt>Biblioteca</dt><dd>{{ event.library or "—" }}</dd>
+      <dt>Caminho</dt><dd class="mono small">{{ event.item_path or "—" }}</dd>
+      <dt>Site</dt><dd class="mono small">{{ event.site_url or "—" }}</dd>
+    </dl>
+    {% if principal.role == 'lab_staff' and event.item_type in ('File', 'Folder') %}
+    <p><a class="btn" href="/permissions/events/{{ event.id }}/access">Ver acessos atuais e remover</a></p>
+    {% endif %}
+  </div>
+</section>
+<section class="panel">
+  <h2>Histórico do item</h2>
+  <p class="muted">{{ rows | length }} evento(s) de permissão coletado(s){% if rows | length >= 500 %} (mostrando os 500 mais recentes){% endif %}.</p>
+  {% include "permissions/_events.html" %}
+</section>
+{% endblock %}
