@@ -83,7 +83,7 @@ Remova a delegada `User.Read` que o portal adiciona por padrão (não é usada).
 ```bash
 # Certificado autoassinado de 2 anos (RSA 2048). Gere um por cliente.
 openssl req -x509 -newkey rsa:2048 -sha256 -days 730 -nodes \
-  -keyout monitor-m365.key -out monitor-m365.crt -subj "/CN=LAB Monitor M365 - Barboza"
+  -keyout monitor-m365.key -out monitor-m365.crt -subj "/CN=LAB Monitor M365 - Nome do Cliente"
 # Arquivo único (chave + certificado) que o app lê em desenvolvimento
 cat monitor-m365.key monitor-m365.crt > monitor-m365.pem
 ```
@@ -127,16 +127,16 @@ Copie `.env.example` para `.env` (o `.env` nunca vai para o repositório).
 | Variável | Obrigatória | Descrição |
 |---|---|---|
 | `TENANT_ID` | sim | Tenant ID do cliente |
-| `TENANT_NAME` | sim | Nome exibido no painel (ex.: `Barboza Contabilidade`) |
+| `TENANT_NAME` | sim | Nome exibido no painel (ex.: `Nome do Cliente`) |
 | `CLIENT_ID` | sim | ID do app registrado no Entra do cliente |
 | `MANAGER_GROUP_ID` | sim | Object ID do grupo Gestores-Dashboard |
 | `LAB_STAFF_GROUP_ID` | sim | Object ID do grupo dos técnicos da LAB (no ambiente do cliente) |
-| `APP_BASE_URL` | sim | URL pública deste cliente, ex.: `https://barboza.monitor.labti.com.br` (gera o redirect URI) |
+| `APP_BASE_URL` | sim | URL pública deste cliente, ex.: `https://monitor-cliente.labapp.com.br` (gera o redirect URI) |
 | `PROXY_NETWORK` | sim (compose) | Nome da rede Docker onde o Nginx Proxy Manager (NPM) está |
 | `APP_ALIAS` | não | Nome do app nessa rede, usado em *Forward Hostname* do NPM (padrão `monitor-app`; use um nome por cliente) |
 | `FORWARDED_ALLOW_IPS` | sim (compose) | IP ou faixa CIDR da rede do NPM. Só dela o app aceita `X-Forwarded-For` e `X-Forwarded-Proto` (IP real do visitante) |
-| `DATABASE_URL` | sim | `postgresql+psycopg://usuario:senha@db:5432/monitor` |
-| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | sim (compose) | Credenciais do container do PostgreSQL |
+| `DATABASE_URL` | sim | `postgresql+psycopg://usuario:senha@host:5432/banco`: o PostgreSQL já existente da LAB ou, com o perfil `db-local`, o container (`@db:5432/monitor`) |
+| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | só com `db-local` | Credenciais do container opcional do PostgreSQL |
 | `SESSION_SECRET` | sim | ≥ 32 caracteres aleatórios; assina o cookie de sessão |
 | `SESSION_MAX_AGE_SECONDS` | não | Padrão 28800 (8 h) |
 | `COOKIE_SECURE` | não | `true` em produção (HTTPS) |
@@ -164,7 +164,7 @@ Copie `.env.example` para `.env` (o `.env` nunca vai para o repositório).
    - Crie os grupos `Gestores-Dashboard` e `LAB-Suporte` e as contas ou convites dos técnicos (seção 2.4).
    - Admin Center › **Configurações › Configurações da organização › Serviços › Relatórios** → **desmarque** *Ocultar nomes de usuários, grupos e sites em todos os relatórios*. Sem isso os relatórios trazem hashes no lugar dos e-mails e o painel mostra um aviso.
 2. **No servidor**: crie a instalação do cliente (seção 5.1) com o `.env` preenchido e o `.pem` em `secrets/`.
-3. **No dashboard** (técnico da LAB): **Configurações** → confira os IDs, ajuste os dias para "inativo" e os sites monitorados (ex.: `https://barbozacontabilidade.sharepoint.com/sites/Central`) e clique em **Testar conexão**. O teste pede um token na autoridade do cliente, confere se `Reports.Read.All` e `LicenseAssignment.Read.All` foram consentidas, lê `/subscribedSkus` e informa se o setor (`User.Read.All`), a auditoria (`AuditLogsQuery-SharePoint.Read.All`) e os grupos de setor (`GroupMember.Read.All`) estão ativos. Em **Grupos de setor › Escolher grupos**, marque os grupos do Entra que representam os setores (a lista vem do Entra na hora). No primeiro teste OK, a data do consentimento é registrada.
+3. **No dashboard** (técnico da LAB): **Configurações** → confira os IDs, ajuste os dias para "inativo" e os sites monitorados (ex.: `https://empresa.sharepoint.com/sites/Central`) e clique em **Testar conexão**. O teste pede um token na autoridade do cliente, confere se `Reports.Read.All` e `LicenseAssignment.Read.All` foram consentidas, lê `/subscribedSkus` e informa se o setor (`User.Read.All`), a auditoria (`AuditLogsQuery-SharePoint.Read.All`) e os grupos de setor (`GroupMember.Read.All`) estão ativos. Em **Grupos de setor › Escolher grupos**, marque os grupos do Entra que representam os setores (a lista vem do Entra na hora). No primeiro teste OK, a data do consentimento é registrada.
 4. Em **Visão geral**, **Arquivos**, **Permissões**, **Segurança** e **Saúde**, clique em **Coletar agora** para a primeira carga.
    Em **Configurações › Alertas por e-mail**, informe os e-mails da LAB e dos gestores e use **Enviar resumo agora** para conferir o SMTP.
    Para as alterações do módulo 3, dê à conta do técnico o papel de proprietário do site monitorado e dos grupos de setor (ou a função Administrador de grupos). Daí em diante as coletas rodam todo dia de madrugada, uma depois da outra (a da saúde por último, porque usa as licenças e a atividade recém-coletadas).
@@ -178,18 +178,18 @@ Toda alteração de configuração, teste de conexão, coleta manual e login fic
 
 ### 5.1 Produção (servidor da LAB, Docker Compose + Nginx Proxy Manager)
 
-O app e o banco não publicam portas no servidor. O NPM, que já está no servidor, recebe o subdomínio, emite o certificado e encaminha para o app pela rede Docker dele.
+O app não publica porta no servidor. O NPM, que já está no servidor, recebe o subdomínio, emite o certificado e encaminha para o app pela rede Docker dele.
 
 **Antes de começar**
 - Docker e Docker Compose no servidor, e o NPM em execução.
-- Um subdomínio por cliente (ex.: `monitor-barboza.labapp.com.br`) com registro DNS `A` para o IP do servidor. Se o DNS estiver na Cloudflare, deixe a nuvem **cinza** (só DNS) até o certificado ser emitido.
+- Um subdomínio por cliente (ex.: `monitor-cliente.labapp.com.br`) com registro DNS `A` para o IP do servidor. Se o DNS estiver na Cloudflare, deixe a nuvem **cinza** (só DNS) até o certificado ser emitido.
 - Portas 80 e 443 do servidor liberadas para a internet (o NPM usa a 80 para o Let's Encrypt).
 - No registro do app no Entra do cliente, o redirect URI `https://<subdomínio>/auth/callback` (seção 2).
 
 **1. Código e arquivos do cliente**
 
 ```bash
-git clone https://github.com/joaovictormc/monitor-m365.git monitor-m365-barboza && cd monitor-m365-barboza
+git clone https://github.com/joaovictormc/monitor-m365.git monitor-m365-cliente && cd monitor-m365-cliente
 cp .env.example .env
 mkdir -p secrets && chmod 700 secrets
 cp /caminho/seguro/monitor-m365.pem secrets/            # certificado do app (CERT_SOURCE=file)
@@ -205,14 +205,22 @@ docker inspect <container-do-npm> --format '{{json .NetworkSettings.Networks}}' 
 docker network inspect <rede-do-npm> --format '{{(index .IPAM.Config 0).Subnet}}' # ex.: 172.18.0.0/16
 ```
 
-**3. Preencher o `.env`** (seção 3): IDs do Entra, `APP_BASE_URL=https://<subdomínio>` (sem barra final), `POSTGRES_PASSWORD` e a mesma senha em `DATABASE_URL`, `SESSION_SECRET` (`python3 -c "import secrets; print(secrets.token_urlsafe(48))"`), `PROXY_NETWORK`, `APP_ALIAS` e `FORWARDED_ALLOW_IPS` com os valores do passo 2, `SMTP_*` e a chave da IA, se for usar. Mantenha `COOKIE_SECURE=true`.
+**3. Preencher o `.env`** (seção 3): IDs do Entra, `APP_BASE_URL=https://<subdomínio>` (sem barra final), `DATABASE_URL` (passo 3.1), `SESSION_SECRET` (`python3 -c "import secrets; print(secrets.token_urlsafe(48))"`), `PROXY_NETWORK`, `APP_ALIAS` e `FORWARDED_ALLOW_IPS` com os valores do passo 2, `SMTP_*` e a chave da IA, se for usar. Mantenha `COOKIE_SECURE=true`.
+
+**3.1 Banco de dados** (escolha um)
+- **PostgreSQL que a LAB já tem (recomendado)**: no servidor do banco, crie um banco e um usuário só deste cliente (`CREATE USER monitor_cliente WITH PASSWORD '...'; CREATE DATABASE monitor_cliente OWNER monitor_cliente;`) e use `DATABASE_URL=postgresql+psycopg://monitor_cliente:senha@<host>:5432/monitor_cliente`. O app faz as migrações sozinho, só precisa ser dono do banco.
+  - Banco no próprio servidor, com a porta 5432 publicada: use `host.docker.internal` como host (o compose já libera) e permita a conexão no `pg_hba.conf` e no `listen_addresses`, vinda da rede Docker.
+  - Banco em outro container: ligue o `app` à rede dele com um `docker-compose.override.yml` (`services: app: networks: [internal, proxy, banco]` e `networks: banco: {name: <rede-do-banco>, external: true}`) e use o nome do container como host.
+  - Banco em outra máquina: use o IP ou nome dela e libere o IP do servidor no firewall e no `pg_hba.conf`. Prefira `?sslmode=require` no fim da URL.
+- **PostgreSQL em container desta instalação**: no `.env`, `DATABASE_URL=postgresql+psycopg://monitor:senha@db:5432/monitor`, `POSTGRES_PASSWORD=<a mesma senha>` (e `POSTGRES_USER`, `POSTGRES_DB`) e suba com `--profile db-local` (passo 4).
 
 **4. Subir**
 
 ```bash
-docker compose up -d --build
+docker compose up -d --build                         # banco já existente
+docker compose --profile db-local up -d --build      # banco em container desta instalação
 docker compose logs -f app        # "Aplicando migrações do banco..." e depois o uvicorn; Ctrl+C sai dos logs
-docker compose ps                 # app e db "healthy"
+docker compose ps                 # app "healthy" (e db, se usar o perfil db-local)
 ```
 
 **5. Cadastrar o subdomínio no NPM** (*Hosts › Proxy Hosts › Add Proxy Host*)
@@ -228,9 +236,9 @@ docker compose ps                 # app e db "healthy"
 
 **Operação**
 - Atualizar: `git pull && docker compose up -d --build` (as migrações rodam na subida do `app`).
-- Backup do banco: `docker compose exec -T db pg_dump -U monitor monitor | gzip > backup-$(date +%F).sql.gz`. Guarde também a pasta `secrets/` (o `.pem` e as chaves) em local seguro, fora do servidor.
-- Restaurar: `gunzip -c backup.sql.gz | docker compose exec -T db psql -U monitor monitor`.
-- Logs: `docker compose logs --tail=200 app`. O PostgreSQL guarda os dados no volume `pgdata`; `docker compose down` mantém o volume, `down -v` apaga.
+- Backup do banco: no PostgreSQL já existente, entra na rotina de backup dele (`pg_dump` do banco do cliente). Com o container `db-local`: `docker compose exec -T db pg_dump -U monitor monitor | gzip > backup-$(date +%F).sql.gz`. Guarde também a pasta `secrets/` (o `.pem` e as chaves) em local seguro, fora do servidor.
+- Restaurar (container): `gunzip -c backup.sql.gz | docker compose exec -T db psql -U monitor monitor`.
+- Logs: `docker compose logs --tail=200 app`. Com `db-local`, os dados ficam no volume `pgdata`: `docker compose down` mantém o volume, `down -v` apaga.
 - Problemas comuns: *502 Bad Gateway* no NPM (o NPM não está na `PROXY_NETWORK`, ou `APP_ALIAS` e porta 8000 diferentes dos cadastrados); *"network ... declared as external, but could not be found"* (nome errado em `PROXY_NETWORK`); login volta para uma página de erro (redirect URI diferente do `APP_BASE_URL`).
 - **Versões fixas**: a imagem instala as dependências de `requirements.lock` (versões testadas, para Linux x86_64, conferidas por hash) e depois o app com `--no-deps`. Ao mudar uma dependência no `pyproject.toml`, atualize a `.venv`, rode os testes e gere o lock de novo com o comando do cabeçalho do arquivo. O teste `tests/test_packaging.py` confere que o lock cobre todas as dependências e que todo template, fonte e logo entra no pacote.
 - **Mais de um cliente no mesmo servidor**: cada cliente fica numa pasta própria (seu `.env`, `secrets/` e banco), com `APP_ALIAS` diferente, e um *Proxy Host* próprio no NPM. Como o NPM é compartilhado, não há conflito de portas.

@@ -1,12 +1,18 @@
 # Instalação de UM cliente. O HTTPS é feito pelo Nginx Proxy Manager (NPM) do servidor, que encaminha
 # o subdomínio para este app pela rede Docker compartilhada ${PROXY_NETWORK}. O app e o banco não publicam portas.
+#
+# Banco de dados (escolha uma opção; o app só precisa da DATABASE_URL no .env):
+#   a) PostgreSQL que já existe no servidor ou na rede: aponte a DATABASE_URL para ele e suba só `docker compose up -d --build`.
+#   b) PostgreSQL em container, junto desta instalação: `docker compose --profile db-local up -d --build`
+#      (ou COMPOSE_PROFILES=db-local no .env) com DATABASE_URL apontando para o host "db".
 services:
   db:
+    profiles: [db-local]
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:?defina POSTGRES_USER no .env}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env}
+      POSTGRES_USER: ${POSTGRES_USER:-monitor}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
       POSTGRES_DB: ${POSTGRES_DB:-monitor}
     volumes:
       - pgdata:/var/lib/postgresql/data
@@ -27,6 +33,10 @@ services:
     depends_on:
       db:
         condition: service_healthy
+        required: false          # só existe com o perfil db-local
+    extra_hosts:
+      # Permite usar "host.docker.internal" na DATABASE_URL para um PostgreSQL instalado no próprio servidor.
+      - "host.docker.internal:host-gateway"
     volumes:
       # Certificado em arquivo (CERT_SOURCE=file) e segredos. Ficam fora do repositório, em ./secrets no servidor.
       - ./secrets:/run/secrets:ro
