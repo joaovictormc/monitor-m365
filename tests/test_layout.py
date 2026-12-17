@@ -33,7 +33,7 @@ def test_manager_sees_brand_without_settings(web: Web) -> None:
 def test_brand_assets_are_served_locally(web: Web) -> None:
     # A CSP só aceita 'self': fonte e logo não podem vir de CDN
     for path, kind in [("/static/fonts/montserrat-latin-wght.woff2", "font/woff2"),
-                       ("/static/lab-mark-dark.svg", "image/svg+xml"), ("/static/lab-a.svg", "image/svg+xml")]:
+                       ("/static/lab-mark-dark.svg", "image/svg+xml"), ("/static/lab-favicon.svg", "image/svg+xml")]:
         response = web.client.get(path)
         assert response.status_code == 200, path
         assert response.headers["content-type"].startswith(kind), path
