@@ -14,6 +14,7 @@ import time
 from dataclasses import asdict, dataclass
 from enum import StrEnum
 from typing import Any
+from urllib.parse import quote
 
 import msal
 from sqlalchemy import select
@@ -237,5 +238,5 @@ class OidcClient:
             logger.warning("Não foi possível limpar o cache do msal", exc_info=True)
 
     def logout_url(self) -> str:
-        return (f"{authority(self._settings)}/oauth2/v2.0/logout"
-                f"?post_logout_redirect_uri={self._settings.app_base_url.rstrip('/')}/")
+        back = quote(f"{self._settings.app_base_url.rstrip('/')}/login?motivo=saiu", safe="")
+        return f"{authority(self._settings)}/oauth2/v2.0/logout?post_logout_redirect_uri={back}"

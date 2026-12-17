@@ -78,6 +78,7 @@ def render(
         "principal": request.session.get(SESSION_PRINCIPAL),
         "csrf_token": csrf_token(request),
         "tenant_name": request.app.state.settings.tenant_name,
+        "idle_seconds": request.app.state.settings.session_idle_minutes * 60,
     }
     ctx.update(context or {})
     return templates.TemplateResponse(request, template, ctx, status_code=status_code)

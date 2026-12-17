@@ -19,6 +19,8 @@ Stack: Python 3.12, FastAPI, msgraph-sdk, azure-identity, msal, Jinja2 + HTMX, P
 
 ## 1. Como funciona o acesso
 
+Quem abre o endereço do painel vê primeiro a **tela de entrada** (`/login`) e só vai para o login da Microsoft ao clicar em *Entrar com Microsoft*. A sessão termina por inatividade (`SESSION_IDLE_MINUTES`) ou ao atingir a duração máxima (`SESSION_MAX_AGE_SECONDS`), e a tela de entrada diz o motivo.
+
 - **Uma instalação por cliente.** O app é de **locatário único**, registrado no ambiente (tenant) do próprio cliente. A LAB não precisa de ambiente Microsoft próprio.
 - **Leitura do Graph**: token de aplicativo na autoridade do cliente, autenticado por **certificado** (nunca client secret).
 - **Login no dashboard**: OpenID Connect (authorization code + PKCE, via msal) na autoridade do cliente. Só entram contas daquele ambiente (membros ou convidados), e o acesso depende da claim `groups`:
@@ -138,7 +140,9 @@ Copie `.env.example` para `.env` (o `.env` nunca vai para o repositório).
 | `DATABASE_URL` | sim | `postgresql+psycopg://usuario:senha@host:5432/banco`: o PostgreSQL já existente da LAB ou, com o perfil `db-local`, o container (`@db:5432/monitor`) |
 | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | só com `db-local` | Credenciais do container opcional do PostgreSQL |
 | `SESSION_SECRET` | sim | ≥ 32 caracteres aleatórios; assina o cookie de sessão |
-| `SESSION_MAX_AGE_SECONDS` | não | Padrão 28800 (8 h) |
+| `SESSION_MAX_AGE_SECONDS` | não | Duração máxima de uma sessão, mesmo com uso. Padrão 28800 (8 h) |
+| `MICROSOFT_SIGNOUT` | não | Padrão `false`: *Sair* encerra a sessão do painel e volta à tela de entrada (a conta continua entrada na Microsoft, e o login sempre pede para escolher a conta). Com `true`, encerra também a sessão da Microsoft; nesse caso cadastre `{APP_BASE_URL}/login` em **Autenticação › URL de logout** do app no Entra |
+| `SESSION_IDLE_MINUTES` | não | Minutos sem uso até encerrar a sessão (padrão 30; `0` desliga). O painel avisa 1 minuto antes, com o botão *Continuar conectado*. Rolar, clicar ou digitar contam como uso; a atualização automática de uma coleta em andamento, não |
 | `COOKIE_SECURE` | não | `true` em produção (HTTPS) |
 | `CERT_SOURCE` | sim | `file` ou `keyvault` |
 | `CERT_PATH`, `CERT_PASSWORD` | se `file` | Caminho do PEM/PFX (no compose: `/run/secrets/monitor-m365.pem`) |

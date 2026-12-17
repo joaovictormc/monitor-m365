@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{{ user.display_name or user.upn }}{% endblock %}
+{% block title %}{{ user.display_name or user.upn }} · {% endblock %}
 {% block content %}
 {% include "usage/_concealed.html" %}
 <section class="page-head">

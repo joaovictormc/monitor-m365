@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Saúde do ambiente{% endblock %}
+{% block title %}Saúde do ambiente · {% endblock %}
 {% macro meter(ratio) -%}
 {%- if ratio is not none -%}
 <meter class="usage" min="0" max="1" low="0.8" high="0.9" optimum="0" value="{{ [ratio, 1] | min }}" title="{{ ratio | pct }} usado">{{ ratio | pct }}</meter>

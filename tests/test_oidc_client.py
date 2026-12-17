@@ -80,7 +80,7 @@ def test_real_msal_app_accepts_certificate(settings: Settings) -> None:
     assert flow["auth_uri"].startswith(f"https://login.microsoftonline.com/{settings.tenant_id}/")
     assert "code_challenge" in flow["auth_uri"]  # PKCE
     assert client.logout_url().startswith(f"https://login.microsoftonline.com/{settings.tenant_id}/oauth2/v2.0/logout")
-    assert client.logout_url().endswith("post_logout_redirect_uri=http://testserver/")
+    assert client.logout_url().endswith("post_logout_redirect_uri=http%3A%2F%2Ftestserver%2Flogin%3Fmotivo%3Dsaiu")
     with pytest.raises(ValueError):
         OidcClient(settings, None)
 

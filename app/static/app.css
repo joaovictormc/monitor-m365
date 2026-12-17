@@ -343,3 +343,49 @@ details.more > summary:focus-visible { outline: 2px solid var(--red-ink); outlin
 .usage-cell { white-space: nowrap; }
 .app-counts { list-style: none; padding: 0; margin: 0 0 var(--space-3); display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); }
 .nowrap { white-space: nowrap; }
+
+/* ---------- tela de entrada ---------- */
+.login-page { background: var(--black); }
+main.login { max-width: none; margin: 0; padding: 0; min-height: 100vh; display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); }
+.login-brand { position: relative; display: flex; flex-direction: column; justify-content: center; gap: var(--space-4);
+  padding: var(--space-5) clamp(2rem, 6vw, 5.5rem); color: var(--white); }
+/* cunha vermelha colada na borda do cartão: a borda direita é reta (sem sobra de fundo preto) e só a esquerda é inclinada */
+.login-brand::after { content: ""; position: absolute; top: 0; right: -1px; bottom: 0; width: calc(9rem + 1px); background: var(--red);
+  clip-path: polygon(6.5rem 0, 100% 0, 100% 100%, 0 100%); z-index: 0; }
+.login-brand > * { position: relative; z-index: 1; }
+.login-brand img { display: block; max-width: 100%; height: auto; }
+.login-product { font-size: 1.05rem; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: var(--faint); margin: 0; }
+.login-areas { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.6rem; color: #d6d6d4; font-size: 0.95rem; }
+.login-areas li { padding-left: 1.1rem; position: relative; }
+.login-areas li::before { content: ""; position: absolute; left: 0; top: 0.55em; width: 0.45rem; height: 2px; background: var(--red); }
+.login-card { background: var(--surface); display: flex; flex-direction: column; justify-content: center; align-items: flex-start;
+  padding: var(--space-5) clamp(2rem, 6vw, 5.5rem); }
+.login-card > * { max-width: 26rem; width: 100%; }
+.login-notice { padding: 0.65rem 0.8rem; border-radius: var(--radius-s); font-size: 0.9rem; margin: var(--space-2) 0 var(--space-3); }
+.login-notice.info { background: var(--info-bg); color: var(--info); }
+.login-notice.ok { background: var(--ok-bg); color: var(--ok); }
+.ms-mark { flex: none; }
+.login-btn { width: 100%; padding: 0.8rem 1.05rem; font-size: 0.95rem; margin-top: var(--space-2); }
+.login-help { margin-top: var(--space-3); font-size: 0.85rem; color: var(--muted); }
+.login-foot { margin-top: var(--space-5); font-size: 0.75rem; color: var(--faint); letter-spacing: 0.04em; }
+@media (max-width: 820px) {
+  main.login { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+  .login-brand { padding: var(--space-4) var(--space-4) var(--space-5); gap: var(--space-3); }
+  .login-brand::after { top: auto; right: 0; left: 0; bottom: 0; width: auto; height: 0.5rem; clip-path: none; }
+  .login-brand img { width: 150px; }
+  .login-areas { display: none; }
+  .login-card { padding: var(--space-4); justify-content: flex-start; }
+}
+
+/* ---------- aviso de sessão prestes a expirar ---------- */
+.idle-warning { position: fixed; right: var(--space-4); bottom: var(--space-4); z-index: 50; width: min(22rem, calc(100vw - 2rem));
+  background: var(--black); color: var(--white); border-left: 4px solid var(--red); border-radius: var(--radius-m);
+  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4); box-shadow: 0 8px 28px rgba(7, 7, 7, 0.3);
+  animation: idle-in 220ms var(--ease-out); }
+.idle-warning[hidden] { display: none; }
+.idle-title { font-weight: 700; margin: 0 0 0.2rem; }
+.idle-text { margin: 0 0 var(--space-3); font-size: 0.9rem; color: #d6d6d4; }
+.idle-warning .btn { background: var(--white); color: var(--black); border-color: var(--white); }
+.idle-warning .btn:hover { background: var(--red-tint); border-color: var(--red-tint); color: var(--black); }
+@keyframes idle-in { from { opacity: 0; transform: translateY(0.6rem); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .idle-warning { animation: none; } }

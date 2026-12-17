@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Form, Request
+import time
+
+from fastapi import APIRouter, Depends, Form, Query, Request, Response
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
@@ -10,8 +12,12 @@ from app.core import audit
 from app.core.auth import AccessDenied, OidcClient, Principal, resolve_principal
 from app.core.delegated import DelegatedTokenStore
 from app.core.security import verify_csrf
+from app.core.templating import render
 from app.core.tenancy import (
+    REASON_EXPIRED,
+    REASON_IDLE,
     SESSION_DELEGATED,
+    SESSION_LAST_SEEN,
     SESSION_PRINCIPAL,
     clear_session,
     get_db,
@@ -38,6 +44,40 @@ def safe_next(value: str | None) -> str:
 @router.get("/", include_in_schema=False)
 def home(_principal: Principal = Depends(get_principal)) -> RedirectResponse:
     return RedirectResponse("/usage", status_code=303)
+
+
+def _login_notice(reason: str | None, idle_minutes: int) -> tuple[str, str] | None:
+    """Aviso da tela de entrada. Só aceita motivos conhecidos: o texto nunca vem do endereço."""
+    if reason == REASON_IDLE:
+        return ("info", f"Sua sessão foi encerrada após {idle_minutes} minutos sem uso. Entre novamente para continuar.")
+    if reason == REASON_EXPIRED:
+        return ("info", "Sua sessão expirou. Entre novamente para continuar.")
+    if reason == "saiu":
+        return ("ok", "Você saiu do painel.")
+    return None
+
+
+@router.get("/login", include_in_schema=False)
+def login_page(request: Request, motivo: str | None = Query(None)) -> Response:
+    """Tela de entrada: o login da Microsoft só abre quando a pessoa clica em Entrar. Motivo desconhecido é ignorado."""
+    if request.session.get(SESSION_PRINCIPAL):
+        return RedirectResponse("/usage", status_code=303)
+    settings = request.app.state.settings
+    notice = _login_notice(motivo, settings.session_idle_minutes)
+    return render(request, "login.html", {"notice": notice})
+
+
+@router.post("/auth/keepalive", dependencies=[Depends(verify_csrf)], include_in_schema=False)
+def keepalive(_principal: Principal = Depends(get_principal)) -> Response:
+    """O navegador avisa que a pessoa continua usando o painel (get_principal renova o prazo de inatividade)."""
+    return Response(status_code=204)
+
+
+@router.post("/auth/expire", dependencies=[Depends(verify_csrf)], include_in_schema=False)
+def expire(request: Request) -> Response:
+    """Encerra a sessão quando o navegador detecta a inatividade."""
+    clear_session(request)
+    return Response(status_code=204)
 
 
 @router.get("/auth/login")
@@ -98,6 +138,7 @@ def callback(request: Request, db: Session = Depends(get_db)) -> RedirectRespons
     # Nova sessão a cada login (evita fixação de sessão); o token delegado anterior é descartado
     clear_session(request)
     request.session[SESSION_PRINCIPAL] = principal.to_session()
+    request.session[SESSION_LAST_SEEN] = int(time.time())
     audit.record(db, principal, "auth.login", tenant_id=principal.tenant_id, target=principal.username,
                  details={"role": principal.role.value})
     db.commit()
@@ -107,8 +148,10 @@ def callback(request: Request, db: Session = Depends(get_db)) -> RedirectRespons
 @router.post("/auth/logout", dependencies=[Depends(verify_csrf)])
 def logout(request: Request) -> RedirectResponse:
     clear_session(request)
-    oidc: OidcClient = request.app.state.oidc
-    return RedirectResponse(oidc.logout_url(), status_code=303)
+    if request.app.state.settings.microsoft_signout:
+        oidc: OidcClient = request.app.state.oidc
+        return RedirectResponse(oidc.logout_url(), status_code=303)
+    return RedirectResponse("/login?motivo=saiu", status_code=303)
 
 
 @router.get("/healthz", include_in_schema=False)

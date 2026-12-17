@@ -40,7 +40,12 @@ class Settings(BaseSettings):
     # Assina o cookie de sessão (não é credencial do Graph)
     session_secret: str = Field(..., alias="SESSION_SECRET", min_length=32)
     session_max_age_seconds: int = Field(8 * 3600, alias="SESSION_MAX_AGE_SECONDS")
+    # Encerra a sessão depois de tantos minutos sem uso (0 desliga). A duração máxima acima continua valendo.
+    session_idle_minutes: int = Field(30, alias="SESSION_IDLE_MINUTES", ge=0, le=480)
     cookie_secure: bool = Field(True, alias="COOKIE_SECURE")
+    # "Sair" encerra também a sessão da conta na Microsoft (exige cadastrar {APP_BASE_URL}/login como URL de logout
+    # no registro do app). Desligado: só encerra a sessão do painel e volta à tela de entrada.
+    microsoft_signout: bool = Field(False, alias="MICROSOFT_SIGNOUT")
 
     # Origem do certificado
     cert_source: CertSource = Field(CertSource.FILE, alias="CERT_SOURCE")

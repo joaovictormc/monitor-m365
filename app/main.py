@@ -158,10 +158,11 @@ def create_app(
 
 def _register_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(NotAuthenticated)
-    async def _not_authenticated(request: Request, _exc: NotAuthenticated) -> Response:
-        if request.headers.get("HX-Request"):
-            return Response(status_code=401, headers={"HX-Redirect": "/auth/login"})
-        return RedirectResponse("/auth/login", status_code=303)
+    async def _not_authenticated(request: Request, exc: NotAuthenticated) -> Response:
+        target = f"/login?motivo={exc.reason}" if exc.reason else "/login"
+        if request.headers.get("HX-Request") or request.headers.get("X-Requested-With") == "fetch":
+            return Response(status_code=401, headers={"HX-Redirect": target})
+        return RedirectResponse(target, status_code=303)
 
     @app.exception_handler(AccessDenied)
     async def _denied(request: Request, exc: AccessDenied) -> Response:

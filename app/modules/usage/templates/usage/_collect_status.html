@@ -1,5 +1,5 @@
 {% if running %}
-<p class="collect-state running" hx-get="{{ status_url or '/usage/collect/status' }}" hx-trigger="every 3s" hx-target="this" hx-swap="outerHTML">
+<p class="collect-state running" hx-get="{{ status_url or '/usage/collect/status' }}" hx-trigger="every 3s" hx-headers='{"X-Background": "1"}' hx-target="this" hx-swap="outerHTML">
   {% if not started %}Já havia uma coleta em andamento. {% endif %}Coletando… a página atualiza sozinha.
 </p>
 {% elif cooldown %}

@@ -80,7 +80,7 @@ def test_tampered_session_cookie_is_rejected(web: Web) -> None:
     web.client.cookies.clear()
     web.client.cookies.set("m365_session", payload[:-2] + "AA." + signature)
     response = web.client.get("/usage", follow_redirects=False)
-    assert response.status_code == 303 and response.headers["location"] == "/auth/login"
+    assert response.status_code == 303 and response.headers["location"] == "/login"
 
 
 def test_ensure_tenant_is_idempotent_and_syncs_env(web: Web) -> None:

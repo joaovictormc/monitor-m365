@@ -11,12 +11,12 @@ from tests.conftest import GROUP_A, GROUP_B, LAB_STAFF_GROUP, OTHER_TENANT, TENA
 def test_unauthenticated_is_redirected_to_login(web: Web) -> None:
     for path in ("/", "/usage", "/usage/users", "/admin"):
         response = web.client.get(path, follow_redirects=False)
-        assert response.status_code == 303 and response.headers["location"] == "/auth/login", path
+        assert response.status_code == 303 and response.headers["location"] == "/login", path
 
 
 def test_htmx_unauthenticated_gets_hx_redirect(web: Web) -> None:
     response = web.client.get("/usage/users", headers={"HX-Request": "true"}, follow_redirects=False)
-    assert response.status_code == 401 and response.headers["HX-Redirect"] == "/auth/login"
+    assert response.status_code == 401 and response.headers["HX-Redirect"] == "/login"
 
 
 def test_login_redirects_to_client_tenant(web: Web) -> None:
@@ -104,6 +104,17 @@ def test_logout_clears_session(web: Web) -> None:
     web.login_manager_a()
     assert web.client.get("/auth/logout").status_code == 405  # logout só por POST com CSRF
     response = web.client.post("/auth/logout", data={"csrf_token": web.csrf()}, follow_redirects=False)
+    # Padrão: volta direto para a tela de entrada, sem passar pela página de saída da Microsoft
+    assert response.status_code == 303 and response.headers["location"] == "/login?motivo=saiu"
+    assert web.client.get("/usage", follow_redirects=False).status_code == 303
+    assert "Você saiu do painel" in web.client.get("/login?motivo=saiu").text
+
+
+def test_logout_can_also_sign_out_of_microsoft(web: Web, settings) -> None:  # type: ignore[no-untyped-def]
+    web.client.app.state.settings = settings.model_copy(update={"microsoft_signout": True})
+    web.login_manager_a()
+    response = web.client.post("/auth/logout", data={"csrf_token": web.csrf()}, follow_redirects=False)
+    assert response.headers["location"].startswith("https://login.microsoftonline.com/")
     assert "logout" in response.headers["location"]
     assert web.client.get("/usage", follow_redirects=False).status_code == 303
 
@@ -135,7 +146,7 @@ def test_session_has_absolute_lifetime(web: Web, monkeypatch) -> None:  # type: 
     assert web.client.get("/usage").status_code == 200
     real_time = tenancy.time.time
     monkeypatch.setattr(tenancy.time, "time", lambda: real_time() + 8 * 3600 + 1)
-    assert web.client.get("/usage", follow_redirects=False).headers["location"] == "/auth/login"
+    assert web.client.get("/usage", follow_redirects=False).headers["location"] == "/login"
 
 
 def _reconfigure(web: Web, **update: str) -> None:

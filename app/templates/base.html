@@ -4,13 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="htmx-config" content='{"includeIndicatorStyles": false, "allowEval": false, "selfRequestsOnly": true}'>
-  <title>{% block title %}Monitor M365{% endblock %} · {{ tenant_name }}</title>
+  <title>{% block title %}{% endblock %}Monitor M365 - {{ tenant_name }}</title>
   <link rel="icon" href="/static/lab-favicon.svg" type="image/svg+xml">
   <link rel="preload" href="/static/fonts/montserrat-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/app.css">
   <script src="/static/htmx.min.js" defer></script>
+  {% if principal and idle_seconds %}<script src="/static/idle.js" defer></script>{% endif %}
 </head>
-<body hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}'>
+<body{% if principal and idle_seconds %} data-idle-seconds="{{ idle_seconds }}"{% endif %} hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}'>
   {% set path = request.url.path %}
   <header class="topbar">
     <a class="brand" href="/" aria-label="LAB Monitor M365, início">
@@ -40,6 +41,13 @@
   <main>
     {% block content %}{% endblock %}
   </main>
+  {% if principal and idle_seconds %}
+  <div class="idle-warning" id="idle-warning" role="alertdialog" aria-labelledby="idle-title" aria-describedby="idle-text" hidden>
+    <p id="idle-title" class="idle-title">Sessão prestes a expirar</p>
+    <p id="idle-text" class="idle-text">Por falta de uso, você será desconectado em <strong id="idle-left">1 minuto</strong>.</p>
+    <button type="button" class="btn" id="idle-continue">Continuar conectado</button>
+  </div>
+  {% endif %}
   <footer class="footer">
     <p>Os relatórios de uso da Microsoft chegam com <strong>1 a 2 dias de atraso</strong>: a “data de referência”
       é o último dia consolidado pela Microsoft, não o dia da coleta.</p>
