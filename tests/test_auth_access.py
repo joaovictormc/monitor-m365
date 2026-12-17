@@ -114,6 +114,18 @@ def test_security_headers_present(web: Web) -> None:
     # POSTs de logout e autorização redirecionam para o login da Microsoft (form-action vale para o redirecionamento)
     assert "form-action 'self' https://login.microsoftonline.com;" in response.headers["Content-Security-Policy"]
     assert response.headers["X-Frame-Options"] == "DENY"
+    # Os testes rodam com COOKIE_SECURE=false (http): sem HSTS
+    assert "Strict-Transport-Security" not in response.headers
+
+
+def test_hsts_is_sent_only_when_cookie_secure(web: Web, settings, database) -> None:  # type: ignore[no-untyped-def]
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+
+    secure = settings.model_copy(update={"cookie_secure": True})
+    client = TestClient(create_app(secure, database=database, graph_factory=web.factory, oidc=web.oidc))
+    assert client.get("/healthz").headers["Strict-Transport-Security"] == "max-age=31536000; includeSubDomains"
 
 
 def test_session_has_absolute_lifetime(web: Web, monkeypatch) -> None:  # type: ignore[no-untyped-def]

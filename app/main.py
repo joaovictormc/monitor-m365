@@ -61,6 +61,8 @@ SECURITY_HEADERS = {
     "Referrer-Policy": "strict-origin-when-cross-origin",
     "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
 }
+# Só vale em HTTPS (COOKIE_SECURE=true, o padrão de produção); em desenvolvimento por http não é enviado.
+HSTS_HEADER = ("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 
 
 def create_app(
@@ -135,6 +137,8 @@ def create_app(
         response: Response = await call_next(request)
         for name, value in SECURITY_HEADERS.items():
             response.headers.setdefault(name, value)
+        if settings.cookie_secure:
+            response.headers.setdefault(*HSTS_HEADER)
         return response
 
     _register_error_handlers(app)

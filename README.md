@@ -13,7 +13,7 @@ Dashboard hospedado pela LAB para monitorar e administrar o Microsoft 365 (Busin
 
 A **Visão geral** traz também o quadro *Situação do ambiente*: alertas abertos, SharePoint, caixas perto do limite, padrões de segurança, Secure Score, administradores globais, encaminhamento externo, falhas de login, serviços da Microsoft e movimentação de arquivos, cada um com link para a tela de detalhe.
 
-Stack: Python 3.12, FastAPI, msgraph-sdk, azure-identity, msal, Jinja2 + HTMX, PostgreSQL (SQLAlchemy 2 + Alembic), APScheduler, Docker Compose com Caddy (HTTPS).
+Stack: Python 3.12, FastAPI, msgraph-sdk, azure-identity, msal, Jinja2 + HTMX, PostgreSQL (SQLAlchemy 2 + Alembic), APScheduler, Docker Compose; o HTTPS fica no Nginx Proxy Manager do servidor.
 
 ---
 
@@ -132,7 +132,9 @@ Copie `.env.example` para `.env` (o `.env` nunca vai para o repositório).
 | `MANAGER_GROUP_ID` | sim | Object ID do grupo Gestores-Dashboard |
 | `LAB_STAFF_GROUP_ID` | sim | Object ID do grupo dos técnicos da LAB (no ambiente do cliente) |
 | `APP_BASE_URL` | sim | URL pública deste cliente, ex.: `https://barboza.monitor.labti.com.br` (gera o redirect URI) |
-| `APP_DOMAIN` | sim (compose) | Domínio usado pelo Caddy para o certificado HTTPS |
+| `PROXY_NETWORK` | sim (compose) | Nome da rede Docker onde o Nginx Proxy Manager (NPM) está |
+| `APP_ALIAS` | não | Nome do app nessa rede, usado em *Forward Hostname* do NPM (padrão `monitor-app`; use um nome por cliente) |
+| `FORWARDED_ALLOW_IPS` | sim (compose) | IP ou faixa CIDR da rede do NPM. Só dela o app aceita `X-Forwarded-For` e `X-Forwarded-Proto` (IP real do visitante) |
 | `DATABASE_URL` | sim | `postgresql+psycopg://usuario:senha@db:5432/monitor` |
 | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | sim (compose) | Credenciais do container do PostgreSQL |
 | `SESSION_SECRET` | sim | ≥ 32 caracteres aleatórios; assina o cookie de sessão |
@@ -174,25 +176,64 @@ Toda alteração de configuração, teste de conexão, coleta manual e login fic
 
 ## 5. Como rodar
 
-### 5.1 Produção (servidor da LAB, Docker Compose)
+### 5.1 Produção (servidor da LAB, Docker Compose + Nginx Proxy Manager)
 
-Pré-requisitos: Docker + Compose, DNS do domínio do cliente apontando para o servidor, portas 80/443 liberadas.
+O app e o banco não publicam portas no servidor. O NPM, que já está no servidor, recebe o subdomínio, emite o certificado e encaminha para o app pela rede Docker dele.
+
+**Antes de começar**
+- Docker e Docker Compose no servidor, e o NPM em execução.
+- Um subdomínio por cliente (ex.: `monitor-barboza.labapp.com.br`) com registro DNS `A` para o IP do servidor. Se o DNS estiver na Cloudflare, deixe a nuvem **cinza** (só DNS) até o certificado ser emitido.
+- Portas 80 e 443 do servidor liberadas para a internet (o NPM usa a 80 para o Let's Encrypt).
+- No registro do app no Entra do cliente, o redirect URI `https://<subdomínio>/auth/callback` (seção 2).
+
+**1. Código e arquivos do cliente**
 
 ```bash
-git clone <repo> monitor-m365-barboza && cd monitor-m365-barboza
-cp .env.example .env                 # preencha as variáveis
+git clone https://github.com/joaovictormc/monitor-m365.git monitor-m365-barboza && cd monitor-m365-barboza
+cp .env.example .env
 mkdir -p secrets && chmod 700 secrets
-cp /caminho/seguro/monitor-m365.pem secrets/   # se CERT_SOURCE=file
-docker compose up -d --build
-docker compose logs -f app           # "Aplicando migrações..." e depois o uvicorn
+cp /caminho/seguro/monitor-m365.pem secrets/            # certificado do app (CERT_SOURCE=file)
+# opcional, em arquivo na mesma pasta: secrets/smtp_password e secrets/anthropic_api_key
+chmod 600 secrets/*
 ```
 
-- Sobem `db` (PostgreSQL 16), `app` (FastAPI, 1 worker — o agendador roda dentro do processo) e `caddy` (HTTPS automático via Let's Encrypt para `APP_DOMAIN`).
-- As migrações (`alembic upgrade head`) rodam na subida do container `app`.
-- Atualização: `git pull && docker compose up -d --build`.
+**2. Descobrir a rede do NPM** e a faixa dela:
+
+```bash
+docker ps --format '{{.Names}}' | grep -i -E 'npm|proxy'                     # nome do container do NPM
+docker inspect <container-do-npm> --format '{{json .NetworkSettings.Networks}}'   # nome da rede
+docker network inspect <rede-do-npm> --format '{{(index .IPAM.Config 0).Subnet}}' # ex.: 172.18.0.0/16
+```
+
+**3. Preencher o `.env`** (seção 3): IDs do Entra, `APP_BASE_URL=https://<subdomínio>` (sem barra final), `POSTGRES_PASSWORD` e a mesma senha em `DATABASE_URL`, `SESSION_SECRET` (`python3 -c "import secrets; print(secrets.token_urlsafe(48))"`), `PROXY_NETWORK`, `APP_ALIAS` e `FORWARDED_ALLOW_IPS` com os valores do passo 2, `SMTP_*` e a chave da IA, se for usar. Mantenha `COOKIE_SECURE=true`.
+
+**4. Subir**
+
+```bash
+docker compose up -d --build
+docker compose logs -f app        # "Aplicando migrações do banco..." e depois o uvicorn; Ctrl+C sai dos logs
+docker compose ps                 # app e db "healthy"
+```
+
+**5. Cadastrar o subdomínio no NPM** (*Hosts › Proxy Hosts › Add Proxy Host*)
+- **Details**: *Domain Names* = o subdomínio; *Scheme* `http`; *Forward Hostname / IP* = o valor de `APP_ALIAS`; *Forward Port* `8000`; ligue *Block Common Exploits*. Deixe *Websockets Support* desligado.
+- **SSL**: *Request a new SSL Certificate*, ligue *Force SSL*, *HTTP/2 Support* e *HSTS Enabled* (o app também envia o cabeçalho HSTS) e aceite os termos do Let's Encrypt.
+- Não use *Custom Locations* nem *Access List*: o login é o do Entra.
+
+**6. Conferir**
+- `curl -sI https://<subdomínio>/healthz` responde `200` e traz `Strict-Transport-Security`.
+- Abra `https://<subdomínio>`: o login da Microsoft deve abrir e voltar para o painel. Se o Entra reclamar do redirect URI, o endereço registrado não é exatamente `{APP_BASE_URL}/auth/callback`.
+- Em **Configurações** › **Testar conexão**, depois **Coletar agora** (seção 4).
+- IP real do visitante: em `docker compose logs app`, as linhas de acesso devem mostrar o IP de quem acessou, não o do NPM. Se mostrarem o do NPM, `FORWARDED_ALLOW_IPS` não cobre a rede dele.
+
+**Operação**
+- Atualizar: `git pull && docker compose up -d --build` (as migrações rodam na subida do `app`).
+- Backup do banco: `docker compose exec -T db pg_dump -U monitor monitor | gzip > backup-$(date +%F).sql.gz`. Guarde também a pasta `secrets/` (o `.pem` e as chaves) em local seguro, fora do servidor.
+- Restaurar: `gunzip -c backup.sql.gz | docker compose exec -T db psql -U monitor monitor`.
+- Logs: `docker compose logs --tail=200 app`. O PostgreSQL guarda os dados no volume `pgdata`; `docker compose down` mantém o volume, `down -v` apaga.
+- Problemas comuns: *502 Bad Gateway* no NPM (o NPM não está na `PROXY_NETWORK`, ou `APP_ALIAS` e porta 8000 diferentes dos cadastrados); *"network ... declared as external, but could not be found"* (nome errado em `PROXY_NETWORK`); login volta para uma página de erro (redirect URI diferente do `APP_BASE_URL`).
 - **Versões fixas**: a imagem instala as dependências de `requirements.lock` (versões testadas, para Linux x86_64, conferidas por hash) e depois o app com `--no-deps`. Ao mudar uma dependência no `pyproject.toml`, atualize a `.venv`, rode os testes e gere o lock de novo com o comando do cabeçalho do arquivo. O teste `tests/test_packaging.py` confere que o lock cobre todas as dependências e que todo template, fonte e logo entra no pacote.
-- **IP real do visitante**: o app só aceita o cabeçalho `X-Forwarded-For` vindo do Caddy, que tem IP fixo na rede interna do compose (`CADDY_IP`, padrão `172.30.240.10`, na faixa `DOCKER_SUBNET`, padrão `172.30.240.0/24`). Se a faixa já estiver em uso no servidor, troque as duas no `.env`.
-- **Mais de um cliente no mesmo servidor**: cada cliente fica numa pasta própria (seu `.env`, `secrets/` e banco). Como o compose de hoje sobe um Caddy por instalação e só um pode usar as portas 80/443, o segundo cliente no mesmo servidor vai exigir um Caddy compartilhado. Esse ajuste fica para quando houver o segundo cliente.
+- **Mais de um cliente no mesmo servidor**: cada cliente fica numa pasta própria (seu `.env`, `secrets/` e banco), com `APP_ALIAS` diferente, e um *Proxy Host* próprio no NPM. Como o NPM é compartilhado, não há conflito de portas.
 
 ### 5.2 Desenvolvimento e testes
 
@@ -380,5 +421,5 @@ app/
 scripts/           dev_demo.py (modo demonstração local)
 alembic/           migrações
 tests/             testes com Graph e login simulados
-docker/ Dockerfile docker-compose.yml Caddyfile
+docker/ Dockerfile docker-compose.yml (o Caddyfile é de instalações sem NPM e não é usado pelo compose)
 ```
