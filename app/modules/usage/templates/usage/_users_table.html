@@ -17,12 +17,14 @@
       <th colspan="3"></th>
       <th colspan="{{ services | length }}" class="group">Última atividade</th>
       <th></th>
+      <th></th>
     </tr>
     <tr>
       <th>{{ sort_link('name', 'Nome') }}</th>
       <th>{{ sort_link('email', 'E-mail') }}</th>
       <th>{{ sort_link('department', 'Setor') }}</th>
       {% for s in services %}<th>{{ sort_link(s ~ '_last', service_labels[s]) }}</th>{% endfor %}
+      <th title="Último acesso à conta, pelo log de auditoria do Purview. Conta como atividade.">Último login</th>
       <th>{{ sort_link('status', 'Situação') }}</th>
     </tr>
   </thead>
@@ -33,10 +35,11 @@
       <td class="mono">{{ r.email }}</td>
       <td>{{ r.department or "—" }}</td>
       {% for s in services %}<td class="date">{{ r.last[s] | date_br }}</td>{% endfor %}
+      <td class="date">{{ r.last_login | date_br }}</td>
       <td><span class="pill {{ {'Inativo': 'pill-off', 'Só recebe': 'pill-info'}.get(r.status, 'pill-on') }}"{% if r.status == 'Só recebe' %} title="Recebeu {{ r.received }} e-mails no período, sem leitura nem envio registrados pela Microsoft"{% endif %}>{{ r.status }}</span></td>
     </tr>
   {% else %}
-    <tr><td colspan="8" class="empty">Nenhum usuário para os filtros escolhidos.</td></tr>
+    <tr><td colspan="9" class="empty">Nenhum usuário para os filtros escolhidos.</td></tr>
   {% endfor %}
   </tbody>
 </table>

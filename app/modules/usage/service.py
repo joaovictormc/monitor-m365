@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.core import jobs
 from app.core.exports import Column, Report, to_xlsx, tone_by_value
 from app.core.models import JobRun
+from app.modules.security.models import SignInEvent
 from app.modules.usage.collector import JOB_USAGE
 from app.modules.usage.models import LicenseSnapshot, M365User, UsageSnapshot
 from app.modules.usage.reports import SERVICES
@@ -44,6 +45,7 @@ class UserRow:
     last_any: date | None
     status: str
     received: int = 0  # e-mails recebidos no período do relatório
+    last_login: date | None = None  # último login com sucesso (auditoria do Purview); conta como atividade
 
 
 @dataclass(frozen=True)
@@ -79,6 +81,19 @@ def classify(last_any: date | None, reference: date, inactive_days: int, receive
 def _received(metrics: dict | None) -> int:
     value = (metrics or {}).get(RECEIVE_COUNT)
     return value if isinstance(value, int) and value > 0 else 0
+
+
+def last_logins(db: Session, tenant_id: int) -> dict[str, date]:
+    """Último login com sucesso por usuário (UPN em minúsculas), pelo log de auditoria do Purview."""
+    rows = db.execute(select(SignInEvent.user_upn, func.max(SignInEvent.occurred_at)).where(
+        SignInEvent.tenant_id == tenant_id, SignInEvent.success.is_(True), SignInEvent.user_upn.is_not(None),
+    ).group_by(SignInEvent.user_upn))
+    found: dict[str, date] = {}
+    for upn, when in rows:
+        day = when.date()
+        key = upn.lower()
+        found[key] = max(day, found.get(key, day))
+    return found
 
 
 def latest_report_date(db: Session, tenant_id: int) -> date | None:
@@ -132,14 +147,16 @@ def user_rows(db: Session, tenant_id: int, inactive_days: int) -> tuple[list[Use
         by_user.setdefault(snap.user_id, {})[snap.service] = snap.last_activity_date
         if snap.service == "email":
             received[snap.user_id] = _received(snap.metrics)
+    logins = last_logins(db, tenant_id)
     rows = []
     for user in users:
+        login = max((logins[k] for k in {user.upn.lower(), (user.email or "").lower()} if k in logins), default=None)
         last = {service: by_user.get(user.id, {}).get(service) for service in SERVICES}
-        dates = [d for d in last.values() if d is not None]
+        dates = [d for d in (*last.values(), login) if d is not None]
         last_any = max(dates) if dates else None
         got = received.get(user.id, 0)
         rows.append(UserRow(user.id, user.display_name or user.upn, user.email or user.upn, user.department,
-                            last, last_any, classify(last_any, report_date, inactive_days, got), got))
+                            last, last_any, classify(last_any, report_date, inactive_days, got), got, login))
     return rows, report_date
 
 
@@ -200,11 +217,11 @@ def user_history(db: Session, tenant_id: int, user_id: int) -> tuple[M365User, l
 EXPORT_COLUMNS = [
     Column("Nome", 28), Column("E-mail", 32), Column("Setor", 20),
     Column("Última atividade: E-mail", 14, "date"), Column("OneDrive", 13, "date"), Column("SharePoint", 13, "date"),
-    Column("Teams", 13, "date"), Column("Qualquer serviço", 15, "date"),
+    Column("Teams", 13, "date"), Column("Último login", 13, "date"), Column("Qualquer atividade", 15, "date"),
     Column("Situação", 12, tone=tone_by_value({STATUS_ACTIVE: "ok", STATUS_RECEIVE_ONLY: "info", STATUS_INACTIVE: "warn"})),
 ]
 
 
 def export_xlsx(rows: list[UserRow], report: Report) -> bytes:
     return to_xlsx(report, EXPORT_COLUMNS, (
-        [r.name, r.email, r.department, *(r.last[s] for s in SERVICES), r.last_any, r.status] for r in rows))
+        [r.name, r.email, r.department, *(r.last[s] for s in SERVICES), r.last_login, r.last_any, r.status] for r in rows))

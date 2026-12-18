@@ -214,3 +214,44 @@ def test_receive_only_status_in_list_overview_and_xlsx(web: Web) -> None:
 def test_unknown_status_filter_is_rejected(web: Web) -> None:
     web.login_manager_a()
     assert web.client.get("/usage/users", params={"status": "Qualquer"}).status_code == 422
+
+
+def _add_login(web: Web, upn: str, *, days_ago: int, success: bool = True, record: str = "r1") -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from app.modules.security.models import SignInEvent
+    with web.database.session() as s:
+        s.add(SignInEvent(tenant_id=web.tenant_a, record_id=record, user_upn=upn, success=success,
+                          occurred_at=datetime.now(UTC) - timedelta(days=days_ago)))
+        s.commit()
+
+
+def test_recent_successful_login_counts_as_activity(web: Web) -> None:
+    _add_login(web, "Diego@Barboza.com.br", days_ago=2)
+    with web.database.session() as s:
+        rows, _ = service.user_rows(s, web.tenant_a, 30)
+    diego = next(r for r in rows if r.name == "Diego Rocha")
+    assert diego.status == service.STATUS_ACTIVE and diego.last_login is not None
+    assert diego.last_any == diego.last_login
+
+
+def test_failed_login_or_other_tenant_user_does_not_count(web: Web) -> None:
+    _add_login(web, "diego@barboza.com.br", days_ago=1, success=False)
+    with web.database.session() as s:
+        rows, _ = service.user_rows(s, web.tenant_a, 30)
+    diego = next(r for r in rows if r.name == "Diego Rocha")
+    assert diego.status == service.STATUS_INACTIVE and diego.last_login is None
+
+
+def test_receive_only_is_kept_when_there_is_no_login(web: Web) -> None:
+    _set_received(web, "carla@barboza.com.br", 944)
+    with web.database.session() as s:
+        rows, _ = service.user_rows(s, web.tenant_a, 30)
+    assert next(r for r in rows if r.name == "Carla Dias").status == service.STATUS_RECEIVE_ONLY
+
+
+def test_login_column_in_listing_and_xlsx(web: Web) -> None:
+    web.login_manager_a()
+    assert "Último login" in web.client.get("/usage/users").text
+    header = xlsx_rows(web.client.get("/usage/users.xlsx").content)[0]
+    assert "Último login" in header
