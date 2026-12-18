@@ -160,7 +160,7 @@ async def test_collection_sends_critical_alert_the_same_day(settings: Settings, 
     collector = HealthCollector(database, FakeFactory({TENANT_A: FakeGateway(reports)}),
                                 AlertNotifier(settings, database, mailer))
     await collector.collect_all()
-    assert len(mailer.sent) == 1 and "Caixa de e-mail cheia" in mailer.sent[0].subject
+    assert len(mailer.sent) == 1 and "está cheia" in mailer.sent[0].subject
     await collector.collect_all()  # mesmo alerta na coleta seguinte: não repete o e-mail
     assert len(mailer.sent) == 1
     with database.session() as s:

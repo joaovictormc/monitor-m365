@@ -99,15 +99,15 @@ def mailbox_alerts(db: Session, tenant_id: int) -> list[AlertSpec]:
             continue
         ratio = used / limit
         name = box.display_name or box.upn
-        detail = f"Usa {format_bytes(used)} de {format_bytes(limit)} ({_pct(ratio)})."
+        detail = f"Está usando {format_bytes(used)} dos {format_bytes(limit)} disponíveis ({_pct(ratio)})."
         if used >= limit:
             specs.append(AlertSpec(alert_key("caixa", box.upn), "armazenamento", CRITICAL,
-                                   f"Caixa de e-mail cheia: {name}",
-                                   detail + " A caixa não consegue mais enviar e-mails."))
+                                   f"A caixa de e-mail de {name} está cheia",
+                                   detail + " Sem espaço, a pessoa deixa de enviar (e pode deixar de receber) e-mails. Apague itens antigos ou peça à LAB para aumentar o espaço."))
         elif ratio >= MAILBOX_WARNING_RATIO or (box.warning_quota and used >= box.warning_quota):
             specs.append(AlertSpec(alert_key("caixa", box.upn), "armazenamento", WARNING,
-                                   f"Caixa de e-mail perto do limite: {name}",
-                                   detail + " Ao atingir o limite, a caixa deixa de enviar."))
+                                   f"A caixa de e-mail de {name} está quase cheia",
+                                   detail + " Quando encher, a pessoa não conseguirá mais enviar e-mails. Vale apagar itens antigos ou falar com a LAB."))
     return specs
 
 
@@ -123,15 +123,16 @@ def storage_alerts(db: Session, tenant_id: int, purchased_licenses: int,
         used = sum(r.storage_used or 0 for r in rows if r.kind == "sharepoint")
         quota = sharepoint_quota(purchased_licenses)
         ratio = used / quota
-        detail = (f"Os sites usam {format_bytes(used)} de {format_bytes(quota)} ({_pct(ratio)}). "
-                  f"Cota: 1 TB + 10 GB por licença comprada ({purchased_licenses})"
-                  + (", estimada" if estimated else "") + ".")
+        detail = (f"Os arquivos e sites da equipe ocupam {format_bytes(used)} dos {format_bytes(quota)} "
+                  f"disponíveis ({_pct(ratio)}). O espaço total é de 1 TB mais 10 GB por licença contratada "
+                  f"({purchased_licenses})" + (" (valor estimado)" if estimated else "") + ". "
+                  "Apague arquivos que não são mais usados ou fale com a LAB sobre contratar mais espaço.")
         if ratio >= SHAREPOINT_CRITICAL_RATIO:
             specs.append(AlertSpec("sharepoint", "armazenamento", CRITICAL,
-                                   "Armazenamento do SharePoint quase esgotado", detail))
+                                   "O espaço de arquivos da equipe (SharePoint) está quase esgotado", detail))
         elif ratio >= SHAREPOINT_WARNING_RATIO:
             specs.append(AlertSpec("sharepoint", "armazenamento", WARNING,
-                                   "Armazenamento do SharePoint acima de 80%", detail))
+                                   "O espaço de arquivos da equipe (SharePoint) passou de 80%", detail))
     for row in rows:
         if row.kind != "onedrive" or not row.storage_used or not row.storage_allocated:
             continue
@@ -139,9 +140,10 @@ def storage_alerts(db: Session, tenant_id: int, purchased_licenses: int,
         if ratio >= ONEDRIVE_WARNING_RATIO:
             owner = row.owner_name or row.owner_upn or row.site_url or "OneDrive"
             specs.append(AlertSpec(alert_key("onedrive", row.owner_upn or row.site_url or row.site_id or str(row.id)), "armazenamento", WARNING,
-                                   f"OneDrive perto do limite: {owner}",
-                                   f"Usa {format_bytes(row.storage_used)} de {format_bytes(row.storage_allocated)} "
-                                   f"({_pct(ratio)})."))
+                                   f"O espaço pessoal de arquivos (OneDrive) de {owner} está quase cheio",
+                                   f"Está usando {format_bytes(row.storage_used)} dos {format_bytes(row.storage_allocated)} "
+                                   f"disponíveis ({_pct(ratio)}). Quando encher, a pessoa não consegue salvar "
+                                   "novos arquivos."))
     return specs
 
 
@@ -158,23 +160,24 @@ def license_alerts(db: Session, tenant_id: int, inactive_days: int,
     if free > 0:
         specs.append(AlertSpec("licencas:livres", "licencas", INFO,
                                f"{free} licença{'s' if free > 1 else ''} comprada{'s' if free > 1 else ''} "
-                               f"sem uso", f"{totals.assigned} de {totals.purchased} licenças estão atribuídas. "
-                               "Avalie reduzir a quantidade na próxima renovação."))
+                               f"sem uso", f"Vocês pagam por {totals.purchased} licenças, mas só {totals.assigned} estão "
+                               "em uso. Dá para economizar reduzindo a quantidade na próxima renovação."))
     rows, _ = usage.user_rows(db, tenant_id, inactive_days)
     inactive = [r.name for r in rows if r.status == usage.STATUS_INACTIVE]
     if inactive:
         specs.append(AlertSpec("licencas:inativas", "licencas", INFO,
-                               f"{len(inactive)} conta{'s' if len(inactive) > 1 else ''} licenciada"
-                               f"{'s' if len(inactive) > 1 else ''} sem uso há mais de {inactive_days} dias",
-                               f"Sem atividade e sem e-mails recebidos: {_names(inactive)}."))
+                               f"{len(inactive)} pessoa{'s' if len(inactive) > 1 else ''} paga{'s' if len(inactive) > 1 else ''} "
+                               f"sem usar o Microsoft 365 há mais de {inactive_days} dias",
+                               f"Não usaram nem receberam e-mails nesse período: {_names(inactive)}. Se não precisam mais da conta, a licença pode ser liberada para economizar."))
     blocked = db.scalars(select(DirectoryAccount).where(
         DirectoryAccount.tenant_id == tenant_id, DirectoryAccount.account_enabled.is_(False),
         DirectoryAccount.license_count > 0))
     for account in blocked:
         specs.append(AlertSpec(f"licenca-bloqueada:{account.entra_id}", "licencas", WARNING,
-                               f"Licença em conta bloqueada: {account.display_name or account.upn}",
-                               f"{account.upn} está com o login bloqueado, mas continua com "
-                               f"{account.license_count} licença(s). Remova a licença se a conta não for voltar."))
+                               f"Pagando licença de uma conta bloqueada: {account.display_name or account.upn}",
+                               f"{account.upn} não consegue mais entrar (conta bloqueada), mas a empresa continua "
+                               f"pagando {account.license_count} licença(s) dela. Se a pessoa não vai voltar, "
+                               "peça à LAB para liberar a licença."))
     return specs
 
 
@@ -188,8 +191,8 @@ def account_alerts(db: Session, tenant_id: int, now: datetime) -> list[AlertSpec
         if created >= since:
             who = guest.mail or guest.upn
             specs.append(AlertSpec(f"convidado:{guest.entra_id}", "contas", INFO,
-                                   f"Novo convidado externo: {guest.display_name or who}",
-                                   f"{who} foi convidado(a) em {created:%d/%m/%Y}. Confirme se o acesso é esperado."))
+                                   f"Uma pessoa de fora da empresa ganhou acesso: {guest.display_name or who}",
+                                   f"{who} foi convidado(a) em {created:%d/%m/%Y} para acessar arquivos ou equipes. Confirme se você conhece e esperava esse acesso; se não, avise a LAB."))
     return specs
 
 

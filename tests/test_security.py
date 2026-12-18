@@ -167,14 +167,14 @@ async def test_full_collection_stores_snapshot_events_scores_and_alerts(database
     assert snap.score_actions[0]["action_url"] == "https://security.microsoft.com/x"
     assert [(x.current, x.average_all) for x in scores] == [(25, None), (30, 45.5)]
     assert alerts  # há alertas
-    assert titles["Padrões de segurança desligados"] == CRITICAL
-    assert titles["Encaminhamento para fora: ana@barboza.com.br"] == CRITICAL
-    assert titles["1 administrador(es) global(is)"] == WARNING
-    assert titles["Problema na Microsoft (Exchange Online): Atraso na entrega"] == INFO
-    assert titles[f"Ação exigida pela Microsoft até {(NOW + timedelta(days=10)):%Y-%m-%d}"] == INFO
-    assert titles["Acesso a caixa de e-mail concedido por bia@barboza.com.br"] == WARNING
-    assert titles["Exclusão em massa de e-mails: ana@barboza.com.br"] == WARNING
-    assert titles["Muitas falhas de login: bia@barboza.com.br"] == WARNING
+    assert titles["Proteção extra de login está desligada"] == CRITICAL
+    assert titles["E-mails de ana@barboza.com.br estão sendo copiados para fora da empresa"] == CRITICAL
+    assert titles["1 pessoa com controle total do Microsoft 365"] == WARNING
+    assert titles["A Microsoft está com um problema em: E-mail (Exchange Online)"] == INFO
+    assert titles[f"A Microsoft pede uma providência até {(NOW + timedelta(days=10)):%d/%m/%Y}"] == INFO
+    assert titles["Alguém ganhou acesso à caixa de e-mail de outra pessoa (feito por bia@barboza.com.br)"] == WARNING
+    assert titles["Muitos e-mails apagados de uma vez: ana@barboza.com.br"] == WARNING
+    assert titles["Muitas tentativas erradas de entrar na conta: bia@barboza.com.br"] == WARNING
     assert all(a.category == "seguranca" for a in alerts.values())
 
 
@@ -242,14 +242,14 @@ async def test_security_sync_keeps_health_alerts_and_vice_versa(database: Databa
                                     security=FakeSecurityGraph(defaults_enabled=False)))
     with database.session() as s:
         open_titles = {a.title for a in s.scalars(select(HealthAlert).where(HealthAlert.resolved_at.is_(None)))}
-    assert open_titles == {"Caixa x", "Padrões de segurança desligados"}
+    assert open_titles == {"Caixa x", "Proteção extra de login está desligada"}
 
     from app.modules.health.rules import sync_alerts
     with database.session() as s:
         sync_alerts(s, tenant_id, [], NOW)  # coleta de saúde sem alertas de saúde
         s.commit()
         open_titles = {a.title for a in s.scalars(select(HealthAlert).where(HealthAlert.resolved_at.is_(None)))}
-    assert open_titles == {"Padrões de segurança desligados"}
+    assert open_titles == {"Proteção extra de login está desligada"}
 
 
 async def test_admin_count_within_recommended_has_no_alert(database: Database) -> None:
@@ -325,3 +325,12 @@ def test_overview_shows_environment_summary_with_links(web: Web) -> None:
 def test_tenant_b_gateway_is_never_opened_by_security_collection(web: Web) -> None:
     _collect_web(web, full_security())
     assert TENANT_B not in web.factory.opened[-1:]
+
+
+def test_microsoft_notices_are_plain_portuguese_with_original_english_labeled():
+    from app.core.plain import friendly_service, original_text
+    assert friendly_service("Exchange Online") == "E-mail (Exchange Online)"
+    assert friendly_service("Serviço Novo") == "Serviço Novo"
+    assert friendly_service(None) == "serviço da Microsoft"
+    assert original_text("Delay").startswith("Texto original da Microsoft (em inglês)")
+    assert original_text("") == ""
